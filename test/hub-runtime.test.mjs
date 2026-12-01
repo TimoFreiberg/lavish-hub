@@ -225,7 +225,8 @@ test('concurrent repo-scoped sessions run independently against the same primary
   const doc = (await a.request('documents')).documents.find(item => item.id === 'review');
   assert.ok(published); assert.ok(doc.sibling);
   const html = await readFile(path.join(a.identity.directory, doc.sibling), 'utf8');
-  assert.match(html, /<div class="hub-identity"><div class="hub-session-title">First session<\/div><div class="hub-repo-name">repo<\/div><\/div><nav aria-label="Hub navigation">/);
+  assert.match(html, /<div class="hub-identity"><div class="hub-session-title">First session<\/div><div class="hub-repo-name">repo<\/div><\/div><\/div>/);
+  assert.match(html, /<nav aria-label="Hub navigation">/);
   assert.match((await f.run(['status', '--session', 'one'], f.child)).stdout, /session: one/);
   assert.match((await f.run(['status', '--session', 'two'], f.repo)).stdout, /session: two/);
   await a.stop(); await b.stop();

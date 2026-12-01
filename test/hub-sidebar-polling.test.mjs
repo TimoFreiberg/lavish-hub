@@ -45,12 +45,12 @@ before(async () => { browser = await chromium.launch({ executablePath: process.e
 afterEach(async () => { await Promise.all(browser.contexts().map(context => context.close())); });
 after(async () => { await browser.close(); });
 
-async function updatePage(browser, controls = '<label>Draft <input id="draft" value="initial"></label>', { noNavigationApi = false } = {}) {
+async function updatePage(browser, controls = '<label>Draft <input id="draft" value="initial"></label>', { noNavigationApi = false, extraDestinations = [] } = {}) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   await page.route('http://lavish.test/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Reloaded</title>' }));
   await page.goto('http://lavish.test/published.html');
   const config = JSON.stringify({ url: 'http://lavish.test/hub-proxy/test', capability: 'c'.repeat(64), id: 'doc', version: 'v1', workspaceName: 'workspace', repoName: 'repo' });
-  const navigation = renderSiblingNavigation({ destinations: [{ id: 'doc', title: 'Document', href: 'published.html' }], doc: { id: 'doc' }, identity: {}, repoName: 'repo', workspaceName: 'workspace', reviewedScope: '', confirmNavigation: 'globalThis.confirmDraftNavigation = async () => true;', hubLifecycle, navConfig: config });
+  const navigation = renderSiblingNavigation({ destinations: [{ id: 'doc', title: 'Document', href: 'published.html' }, ...extraDestinations], doc: { id: 'doc' }, identity: {}, repoName: 'repo', workspaceName: 'workspace', reviewedScope: '', confirmNavigation: 'globalThis.confirmDraftNavigation = async () => true;', hubLifecycle, navConfig: config });
   const stub = `<script>${noNavigationApi ? "Object.defineProperty(window, 'navigation', { value: undefined });" : ''}globalThis.__doc={id:'doc',title:'Document',source:'doc.html',sibling:'published.html',version:'v1'};globalThis.__selected='doc';globalThis.__revision=1;globalThis.__polls=0;globalThis.fetch=async (_url,options)=>({ok:true,json:async()=>({result:JSON.parse(options.body).operation==='status'?(globalThis.__polls++,{selected:globalThis.__selected,selectionRevision:globalThis.__revision}):JSON.parse(options.body).operation==='documents'?{documents:[globalThis.__doc,...(globalThis.__extra||[])]}:{}})});</script>`;
   await page.setContent(`<!doctype html><html lang="en" data-theme="orangebox"><head><title>Document</title><style>${themeCss}</style></head><body>${stub}${navigation}<main>${controls}</main></body></html>`);
   return page;
@@ -63,8 +63,17 @@ test('sibling_sidebar_collapse_and_resize', { timeout: 30000 }, async () => {
   await page.route(url => url.pathname === '/published.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: markup }));
   const sidebar = page.locator('#lavish-hub-sidebar');
   const toggle = page.locator('.sidebar-toggle');
-  assert.equal(await sidebar.evaluate(el => el.getBoundingClientRect().width), 200);
+  assert.equal(await sidebar.evaluate(el => el.getBoundingClientRect().width), 290);
+  const expandedBox = await toggle.boundingBox();
+  assert.deepEqual({ x: expandedBox.x, y: expandedBox.y, width: expandedBox.width, height: expandedBox.height }, { x: 5, y: 6, width: 28, height: 28 });
   await toggle.click();
+  const collapsedBox = await toggle.boundingBox();
+  assert.deepEqual(collapsedBox, expandedBox);
+  assert.equal(await sidebar.locator('.hub-identity').isVisible(), false);
+  assert.equal(await sidebar.locator('.collapsed-dot.is-unread').isVisible(), false);
+  await page.keyboard.press('Meta+\\');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Control+\\');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await sidebar.evaluate(el => el.getBoundingClientRect().width), 38);
   assert.equal(await sidebar.locator('nav').isVisible(), false);
@@ -95,6 +104,30 @@ test('sibling_sidebar_collapse_and_resize', { timeout: 30000 }, async () => {
   assert.equal(await page.locator('.sidebar-toggle').getAttribute('aria-expanded'), 'false');
   await page.locator('.sidebar-toggle').click();
   assert.equal(await page.locator('.sidebar-toggle').getAttribute('aria-expanded'), 'true');
+});
+
+test('collapsed sibling sidebar tracks unread documents and excludes pending reload', { timeout: 30000 }, async () => {
+  const page = await updatePage(browser, undefined, { extraDestinations: [{ id: 'other', title: 'Other', href: 'other.html', unseen: true }] });
+  const dot = page.locator('.collapsed-dot.is-unread');
+  assert.equal(await dot.isVisible(), false);
+  await page.locator('.sidebar-toggle').click();
+  assert.equal(await dot.isVisible(), true);
+  assert.match(await dot.getAttribute('aria-label'), /^1 unread document/);
+  await dot.click();
+  assert.equal(await page.locator('.sidebar-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.sidebar-toggle')), true);
+  await page.locator('#draft').fill('unsaved');
+  await page.locator('.sidebar-toggle').click();
+  await page.evaluate(() => {
+    globalThis.__doc.version = 'v2';
+    globalThis.__extra = [{ id: 'other', title: 'Other', source: 'other.md', version: 'v1', viewedVersion: 'v0' }, { id: 'older', title: 'Older', source: 'older.md', version: 'v1', viewedVersion: 'v0', collapsed: true }];
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => document.querySelector('.nav-reload') && document.querySelector('.collapsed-dot.is-unread')?.getAttribute('aria-label')?.startsWith('2 unread'));
+  assert.equal(await dot.isVisible(), true);
+  await page.evaluate(() => { globalThis.__extra.forEach(item => { item.viewedVersion = item.version; }); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForFunction(() => document.querySelector('.collapsed-dot.is-unread')?.hidden);
+  assert.equal(await dot.isVisible(), false);
 });
 
 test('sibling sidebar renders Older and restores without losing authored input', { timeout: 30000 }, async () => {

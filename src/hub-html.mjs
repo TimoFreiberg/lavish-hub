@@ -17,10 +17,24 @@ function siblingSidebarClient(c) {
     sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
     sidebarToggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
     sidebarToggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    sidebar.querySelector('.hub-identity')?.toggleAttribute('hidden', collapsed);
+    sidebar.querySelector('.collapsed-indicators')?.toggleAttribute('hidden', !collapsed);
   }
-  const pane = attachResizablePane({ storage: createSafeStorage(), widthKey: 'lavish-hub-sidebar-width', collapsedKey: 'lavish-hub-sidebar-collapsed', defaultWidth: 200, minWidth: 160, maxWidth: 420, onChange: renderSidebar });
+  function renderUnread(count) {
+    const dot = sidebar.querySelector('.collapsed-dot.is-unread');
+    dot?.toggleAttribute('hidden', count === 0);
+    dot?.setAttribute('aria-label', `${count} unread ${count === 1 ? 'document' : 'documents'} — expand sidebar`);
+    dot?.setAttribute('title', `${count} unread ${count === 1 ? 'document' : 'documents'}`);
+  }
+  const pane = attachResizablePane({ storage: createSafeStorage(), widthKey: 'lavish-hub-sidebar-width', collapsedKey: 'lavish-hub-sidebar-collapsed', defaultWidth: 290, minWidth: 210, maxWidth: 440, onChange: renderSidebar });
   renderSidebar(pane.getState());
   sidebarToggle.addEventListener('click', () => pane.setCollapsed(!pane.getState().collapsed));
+  sidebar.querySelector('.collapsed-dot.is-unread')?.addEventListener('click', () => { pane.setCollapsed(false); sidebarToggle.focus(); });
+  document.addEventListener('keydown', event => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '\\') {
+      event.preventDefault(); pane.setCollapsed(!pane.getState().collapsed);
+    }
+  });
   pane.attachResizer(resizer, event => event.clientX);
   const setTabTitle = () => {
     const title = formatTabTitle('', c.sessionTitle || c.repoName || c.workspaceName || '');
@@ -316,6 +330,7 @@ function siblingSidebarClient(c) {
         catchup = true;
       }
       const items = [...Object.entries(builtinViews).map(([id, title]) => ({ id, title, unseen: false })), ...list.documents.map(d => ({ ...d, unseen: d.id === c.id ? d.version !== c.version : d.viewedVersion !== d.version }))];
+      renderUnread(items.filter(item => item.unseen && !(item.id === c.id && pendingUpdate)).length);
       const focused = nav.contains(document.activeElement) ? document.activeElement : null;
       const existing = new Map([...nav.querySelectorAll('a[data-hub-id]')].map(a => [a.dataset.hubId, a]));
       const next = new Map([[primary, primary.firstElementChild], [older, older.firstElementChild]]);
@@ -396,30 +411,36 @@ export function renderSiblingNavigation({ destinations, doc, sessionTitle = '', 
     return `<div class="nav-row"${item.id === doc.id ? ' data-current' : ''}><a href="${escapeHtml(item.href)}" data-hub-id="${escapeHtml(item.id)}"${item.id === doc.id ? ' aria-current="page"' : ''}${item.unseen ? ' title="New publication" aria-describedby="lavish-hub-desc-new" data-unseen="true"' : ''}><span class="nav-label">${escapeHtml(item.title)}</span>${item.unseen ? '<span class="nav-badge nav-badge-new" aria-hidden="true">New</span>' : ''}</a>${toggle}</div>`;
   };
   const older = destinations.filter(item => item.collapsed);
+  const unread = destinations.filter(item => item.unseen).length;
+  const unreadLabel = `${unread} unread ${unread === 1 ? 'document' : 'documents'}`;
   const items = `<div class="nav-primary">${destinations.filter(item => !item.collapsed).map(renderItem).join('')}</div><details class="nav-older"${older.length ? '' : ' hidden'}${older.some(item => item.id === doc.id) ? ' open' : ''}><summary>Older (<span class="nav-older-count">${older.length}</span>)</summary><div class="nav-older-list">${older.map(renderItem).join('')}</div></details>`;
   return `<style>
-html { padding-left: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-box; }
-#lavish-hub-sidebar { position: fixed; inset: 0 auto 0 0; width: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-box; z-index: 2147483647; overflow: auto; padding: 16px 10px; background: var(--ob-surface); color: var(--ob-fg); border-right: 1px solid var(--ob-border); font: 14px system-ui, sans-serif; }
-#lavish-hub-sidebar .sidebar-header { display: flex; justify-content: flex-end; }
-#lavish-hub-sidebar .sidebar-toggle { width: 26px; height: 26px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ob-fg); font: inherit; cursor: pointer; }
+html { padding-left: var(--lavish-hub-sidebar-width, 290px); box-sizing: border-box; }
+#lavish-hub-sidebar { position: fixed; inset: 0 auto 0 0; width: var(--lavish-hub-sidebar-width, 290px); box-sizing: border-box; z-index: 2147483647; overflow: auto; padding: 0; background: var(--ob-surface); color: var(--ob-fg); border-right: 1px solid var(--ob-border); font: 14px system-ui, sans-serif; }
+#lavish-hub-sidebar .hub-identity-row { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px 6px 5px; }
+#lavish-hub-sidebar.is-collapsed .hub-identity-row { padding: 6px 5px; }
+#lavish-hub-sidebar .sidebar-toggle { width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ob-fg); font: inherit; cursor: pointer; }
 #lavish-hub-sidebar .sidebar-toggle:hover { background: var(--ob-hover); }
 #lavish-hub-sidebar .sidebar-toggle:focus-visible { outline: 2px solid var(--ob-cyan); }
-#lavish-hub-sidebar .sidebar-resizer { position: fixed; top: 0; bottom: 0; left: calc(var(--lavish-hub-sidebar-width, 200px) - 5px); width: 5px; cursor: col-resize; touch-action: none; }
+#lavish-hub-sidebar .sidebar-resizer { position: fixed; top: 0; bottom: 0; left: calc(var(--lavish-hub-sidebar-width, 290px) - 5px); width: 5px; cursor: col-resize; touch-action: none; }
 #lavish-hub-sidebar .sidebar-resizer:hover, #lavish-hub-sidebar .sidebar-resizer.dragging { background: var(--ob-orange); }
-#lavish-hub-sidebar.is-collapsed { padding: 16px 5px; }
+#lavish-hub-sidebar [hidden] { display: none !important; }
 #lavish-hub-sidebar.is-collapsed .hub-identity, #lavish-hub-sidebar.is-collapsed nav, #lavish-hub-sidebar.is-collapsed [role=status], #lavish-hub-sidebar.is-collapsed aside, #lavish-hub-sidebar.is-collapsed .sidebar-resizer { display: none; }
+#lavish-hub-sidebar .collapsed-indicators { display: flex; justify-content: center; padding: 4px 0; }
+#lavish-hub-sidebar .collapsed-dot { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: var(--ob-cyan); cursor: pointer; }
+#lavish-hub-sidebar .collapsed-dot:focus-visible { outline: 2px solid var(--ob-fg); outline-offset: 2px; }
 @media (max-width: 650px) {
-  html { padding-left: min(var(--lavish-hub-sidebar-width, 200px), 45vw); }
-  #lavish-hub-sidebar { width: min(var(--lavish-hub-sidebar-width, 200px), 45vw); }
-  #lavish-hub-sidebar .sidebar-resizer { left: calc(min(var(--lavish-hub-sidebar-width, 200px), 45vw) - 5px); }
+  html { padding-left: min(var(--lavish-hub-sidebar-width, 290px), 45vw); }
+  #lavish-hub-sidebar { width: min(var(--lavish-hub-sidebar-width, 290px), 45vw); }
+  #lavish-hub-sidebar .sidebar-resizer { left: calc(min(var(--lavish-hub-sidebar-width, 290px), 45vw) - 5px); }
 }
-#lavish-hub-sidebar .hub-identity { padding: 0 10px 12px; overflow-wrap: anywhere; }
+#lavish-hub-sidebar .hub-identity { min-width: 0; overflow-wrap: anywhere; }
+#lavish-hub-sidebar nav { margin: 0 10px; }
 #lavish-hub-sidebar .hub-session-title { font-weight: 600; color: var(--ob-fg); }
-#lavish-hub-sidebar .hub-session-title[hidden] { display: none; }
 #lavish-hub-sidebar .hub-repo-name { color: var(--ob-muted); font-size: 12px; }
 #lavish-hub-sidebar nav, #lavish-hub-sidebar .nav-primary, #lavish-hub-sidebar .nav-older-list { display: flex; flex-direction: column; gap: 4px; }
 #lavish-hub-sidebar details.nav-older { margin: 0; padding: 0; border: 0; background: transparent; color: var(--ob-fg); font: inherit; }
-#lavish-hub-sidebar details.nav-older[hidden], #lavish-hub-sidebar details.nav-older:not([open]) .nav-older-list { display: none; }
+#lavish-hub-sidebar details.nav-older:not([open]) .nav-older-list { display: none; }
 #lavish-hub-sidebar .nav-older summary { margin: 0; padding: 8px 10px; border: 0; border-radius: var(--ob-radius-sm, 5px); background: transparent; color: var(--ob-muted); font: inherit; cursor: pointer; }
 #lavish-hub-sidebar .nav-older summary:hover { color: var(--ob-fg); background: var(--ob-hover); }
 #lavish-hub-sidebar .nav-older summary:focus-visible { outline: 2px solid var(--ob-cyan); outline-offset: -2px; color: var(--ob-fg); }
@@ -443,12 +464,12 @@ html { padding-left: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-
 #lavish-hub-sidebar [role=status] { margin: 12px 10px; color: var(--ob-muted); }
 #lavish-hub-sidebar [role=status][data-error] { color: var(--ob-red); }
 #lavish-hub-sidebar aside { margin: 16px 10px; overflow-wrap: anywhere; color: var(--ob-muted); }
-#lavish-hub-toast { position: fixed; right: 12px; bottom: 12px; z-index: 2147483647; display: flex; align-items: center; gap: 8px; max-width: min(28rem, calc(100vw - var(--lavish-hub-sidebar-width, 200px) - 24px)); padding: 10px; border: 1px solid var(--ob-border); border-radius: var(--ob-radius-md, 8px); background: var(--ob-overlay); color: var(--ob-fg); font: 14px system-ui, sans-serif; box-shadow: 0 8px 24px #0008, inset 0 1px 0 #ffffff0d; }
-@media (max-width: 650px) { #lavish-hub-toast { max-width: min(28rem, calc(100vw - min(var(--lavish-hub-sidebar-width, 200px), 45vw) - 24px)); } }
+#lavish-hub-toast { position: fixed; right: 12px; bottom: 12px; z-index: 2147483647; display: flex; align-items: center; gap: 8px; max-width: min(28rem, calc(100vw - var(--lavish-hub-sidebar-width, 290px) - 24px)); padding: 10px; border: 1px solid var(--ob-border); border-radius: var(--ob-radius-md, 8px); background: var(--ob-overlay); color: var(--ob-fg); font: 14px system-ui, sans-serif; box-shadow: 0 8px 24px #0008, inset 0 1px 0 #ffffff0d; }
+@media (max-width: 650px) { #lavish-hub-toast { max-width: min(28rem, calc(100vw - min(var(--lavish-hub-sidebar-width, 290px), 45vw) - 24px)); } }
 #lavish-hub-toast[hidden] { display: none; }
 #lavish-hub-toast span { min-width: 0; overflow-wrap: anywhere; }
 #lavish-hub-toast button { flex: none; border: 1px solid var(--ob-orange); border-radius: 4px; padding: 4px 8px; background: var(--ob-orange); color: var(--ob-on-accent); font: inherit; cursor: pointer; }
-</style><div id="lavish-hub-toast" data-lavish-action role="status" aria-live="polite" hidden></div><div id="lavish-hub-sidebar" data-lavish-action><div class="sidebar-header"><button type="button" class="sidebar-toggle" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">«</button></div><div class="sidebar-resizer" aria-hidden="true"></div><span id="lavish-hub-desc-new" hidden>New publication</span><div class="hub-identity"><div class="hub-session-title"${sessionTitle ? '' : ' hidden'}>${escapeHtml(sessionTitle || '')}</div><div class="hub-repo-name">${escapeHtml(identity.session || sessionTitle ? repoName : workspaceName)}</div></div><nav aria-label="Hub navigation">${items}</nav><div role="status" aria-live="polite"></div>${reviewedScope}</div><script>${confirmNavigation}</script><script>${hubLifecycle}</script><script>${siblingSidebarScript(navConfig)}</script>`;
+</style><div id="lavish-hub-toast" data-lavish-action role="status" aria-live="polite" hidden></div><div id="lavish-hub-sidebar" data-lavish-action><div class="hub-identity-row"><button type="button" class="sidebar-toggle" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">«</button><div class="hub-identity"><div class="hub-session-title"${sessionTitle ? '' : ' hidden'}>${escapeHtml(sessionTitle || '')}</div><div class="hub-repo-name">${escapeHtml(identity.session || sessionTitle ? repoName : workspaceName)}</div></div></div><div class="collapsed-indicators" hidden><button type="button" class="collapsed-dot is-unread" aria-label="${unreadLabel} — expand sidebar" title="${unreadLabel}"${unread ? '' : ' hidden'}></button></div><div class="sidebar-resizer" aria-hidden="true"></div><span id="lavish-hub-desc-new" hidden>New publication</span><nav aria-label="Hub navigation">${items}</nav><div role="status" aria-live="polite"></div>${reviewedScope}</div><script>${confirmNavigation}</script><script>${hubLifecycle}</script><script>${siblingSidebarScript(navConfig)}</script>`;
 }
 
 // Edit only parser-located tags, leaving authored scripts, doctype and formatting intact.
