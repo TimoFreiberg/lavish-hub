@@ -147,7 +147,7 @@ document.addEventListener('click', event => {
   const hash = link.getAttribute('href'); event.preventDefault(); pendingHash = hash; currentViewHash = hash;
   replaceFrameHash(hash); syncUrl({ view: selected, hash, mode: 'push' }); scrollToFragment(hash);
 });
-const { formatTabTitle, applyNavBadge, applyCollapseToggle, createLeaveGuard, createOlderDisclosureController, createSafeStorage, attachResizablePane } = globalThis.lavishHubLifecycle;
+const { formatTabTitle, applyNavBadge, applyCollapseToggle, createLeaveGuard, createOlderDisclosureController, createSafeStorage, attachResizablePane, attachSplitDivider } = globalThis.lavishHubLifecycle;
 function updateTabTitle() {
   const title = formatTabTitle('', sessionTitle || repoName);
   document.title = title;
@@ -209,31 +209,27 @@ async function toggleDocumentCollapsed(id, toggle) {
     else if (!collapsed && id === selected) pinnedPrimaryId = id;
     collapseRevision++; renderNav(); toggle.disabled = false;
     if (toggle.isConnected && !toggle.closest('details:not([open])')) toggle.focus();
-    else document.querySelector('#navigation .nav-older summary')?.focus();
+    else document.querySelector('.nav-docs-wrap .nav-older summary')?.focus();
   } catch (error) { status(error.message); }
   finally { toggle.disabled = false; }
 }
 function renderNav() {
   const nav = document.querySelector('#navigation');
-  const focused = nav.contains(document.activeElement) ? document.activeElement : null;
-  if (selected !== lastRenderedSelected) { pinnedPrimaryId = null; lastRenderedSelected = selected; }
+  const wrap = document.querySelector('.nav-docs-wrap');
+  const focused = wrap.contains(document.activeElement) ? document.activeElement : null;
+  if (selected !== lastRenderedSelected) { pinnedPrimaryId = null; clearTimeout(docsTimer); docsHovered = false; lastRenderedSelected = selected; }
   const activeDoc = documents.find(doc => doc.id === selected);
   if (activeDoc && !activeDoc.collapsed) pinnedPrimaryId = selected;
-  let primary = nav.querySelector('.nav-primary'), details = nav.querySelector('.nav-older');
-  if (!primary) { primary = el('div', null, { class: 'nav-primary' }); nav.append(primary); }
-  if (!details) {
-    details = el('details', null, { class: 'nav-older' });
-    const summary = el('summary'); summary.append('Older (', el('span', '0', { class: 'nav-older-count' }), ')');
-    details.append(summary, el('div', null, { class: 'nav-older-list' })); nav.append(details);
-    details.addEventListener('toggle', () => olderDisclosure.onUserToggle(details));
-  }
+  const primary = wrap.querySelector('.nav-docs-primary'), details = wrap.querySelector('.nav-older');
+  const host = selected === 'diff' ? document.querySelector('#hub-docs-panel') : nav;
+  if (wrap.parentElement !== host) host.append(wrap);
   const older = details.querySelector('.nav-older-list');
-  const existing = new Map([...nav.querySelectorAll('button[data-hub-id]')].map(b => [b.dataset.hubId, b]));
-  const items = [...Object.entries(labels).map(([id, label]) => ({ id, label })), ...documents.map(doc => ({ ...doc, label: doc.title, unseen: doc.viewedVersion !== doc.version, collapsed: isCollapsedForSidebar(doc) }))];
+  const existing = new Map([...wrap.querySelectorAll('button[data-hub-id]')].map(b => [b.dataset.hubId, b]));
+  const items = documents.map(doc => ({ ...doc, label: doc.title, unseen: doc.viewedVersion !== doc.version, collapsed: isCollapsedForSidebar(doc) }));
   const next = new Map([[primary, primary.firstElementChild], [older, older.firstElementChild]]);
   for (const item of items) {
     let b = existing.get(item.id);
-    if (!b) { b = button('', () => select(item.id)); b.dataset.hubId = item.id; }
+    if (!b) { b = button('', () => { docsHovered = false; select(item.id); }); b.dataset.hubId = item.id; }
     else existing.delete(item.id);
     let label = b.querySelector('.nav-label');
     if (!label) { label = el('span', item.label, { class: 'nav-label' }); b.replaceChildren(label); }
@@ -241,7 +237,7 @@ function renderNav() {
     applyNavBadge(b, item.unseen ? 'new' : '', 'hub-nav-desc');
     if (item.id === selected) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     let node = b;
-    if (!Object.hasOwn(labels, item.id) && item.version) {
+    if (item.version) {
       let row = b.parentElement?.classList.contains('nav-row') ? b.parentElement : null;
       if (!row) { row = el('div', null, { class: 'nav-row' }); row.append(b); const toggle = button('', () => toggleDocumentCollapsed(item.id, toggle)); toggle.className = 'nav-collapse-toggle'; row.append(toggle); }
       const toggle = row.querySelector('.nav-collapse-toggle');
@@ -258,6 +254,8 @@ function renderNav() {
   const count = documents.filter(isCollapsedForSidebar).length;
   details.querySelector('.nav-older-count').textContent = String(count);
   olderDisclosure.sync(details, { count, activeOlderId: documents.find(doc => doc.id === selected && isCollapsedForSidebar(doc))?.id || null });
+  for (const b of nav.querySelectorAll('.nav-primary button[data-hub-id]')) { if (b.dataset.hubId === selected) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  updateSidebarVisibility(); updateSidebarIndicators();
   if (focused?.isConnected) {
     const closed = focused.closest('details:not([open])');
     if (closed) closed.querySelector('summary')?.focus();
@@ -623,41 +621,64 @@ async function navigateDeepLink(target) {
 }
 const storage = createSafeStorage();
 const reviewWorkspace = el('div', null, { class: 'review-workspace' });
-const rail = el('aside', null, { class: 'commit-rail', 'aria-label': 'Commit selection' });
-const railHead = el('div', null, { class: 'commit-rail-head' });
-const railTitle = el('strong');
-const railAll = button('All', () => { manualRange(); range = null; rangeAnchor = null; updateReview(); });
-const railToggle = button('', () => railPane.setCollapsed(!railPane.getState().collapsed));
-railToggle.className = 'rail-toggle';
-const railScroll = el('div', null, { class: 'commit-rail-scroll', role: 'region', 'aria-label': 'Commits', tabindex: '0' });
-const railResizer = el('div', null, { class: 'rail-resizer', 'aria-hidden': 'true' });
+const diffSidebarStack = el('div', null, { class: 'diff-sidebar-stack' });
+const commitsSection = el('section', null, { class: 'sidebar-section commits-section', 'aria-label': 'Commits' });
+const railHead = el('div', null, { class: 'section-head' });
+const railTitle = el('span', 'All 0', { class: 'section-summary' });
+const commitsToggle = button('', () => setCommitsOpen(!commitsOpen));
+commitsToggle.id = 'btn-commits-toggle'; commitsToggle.className = 'section-toggle'; commitsToggle.title = 'Click a commit to isolate · Shift+Click for a subrange'; commitsToggle.setAttribute('aria-controls', 'commits-body');
+commitsToggle.append(el('span', '▸', { class: 'section-chevron', 'aria-hidden': 'true' }), el('span', 'Commits'), railTitle);
+const railAll = button('All', () => { manualRange(); range = null; rangeAnchor = null; updateReview(); }); railAll.className = 'section-reset-btn'; railAll.hidden = true;
+const railScroll = el('div', null, { id: 'commits-body', class: 'commit-rail-scroll', role: 'region', 'aria-label': 'Commit list', tabindex: '0' });
+const splitHandle = el('div', null, { class: 'split-divider', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize commits and files panels', tabindex: '0' });
+const filesSection = el('section', null, { class: 'sidebar-section files-section', 'aria-label': 'Changed files' });
+const filesHead = el('div', null, { class: 'section-head' });
+const filesCount = el('span', '0', { class: 'section-summary' }), filesViewed = el('span', '0/0', { class: 'section-meta' });
+const filesToggle = button('', () => setFilesOpen(!filesOpen)); filesToggle.className = 'section-toggle'; filesToggle.setAttribute('aria-controls', 'files-body');
+filesToggle.append(el('span', '▸', { class: 'section-chevron', 'aria-hidden': 'true' }), el('span', 'Files'), filesCount, filesViewed);
+const filesBody = el('div', null, { id: 'files-body', class: 'files-body' });
+railHead.append(commitsToggle, railAll); commitsSection.append(railHead, railScroll); filesHead.append(filesToggle); filesSection.append(filesHead, filesBody); diffSidebarStack.append(commitsSection, splitHandle, filesSection);
+let commitsOpen = false, filesOpen = true, splitDivider;
+function syncSplitDivider() { if (!diffSidebarStack.hidden && commitsOpen && filesOpen) splitDivider?.sync(); }
+function updateSections() {
+  commitsSection.classList.toggle('is-open', commitsOpen); filesSection.classList.toggle('is-open', filesOpen);
+  commitsToggle.setAttribute('aria-expanded', String(commitsOpen)); filesToggle.setAttribute('aria-expanded', String(filesOpen));
+  railScroll.hidden = !commitsOpen; filesBody.hidden = !filesOpen; splitHandle.hidden = !(commitsOpen && filesOpen);
+  syncSplitDivider();
+}
+function setCommitsOpen(open) { commitsOpen = open; updateSections(); }
+function setFilesOpen(open) { filesOpen = open; updateSections(); }
+updateSections();
+splitDivider = attachSplitDivider({ storage, key: 'lavish-hub-commits-height', defaultSize: 220, minSize: 110, getMaxSize: () => Math.max(110, Math.round((diffSidebarStack.getBoundingClientRect().height || 500) - 120)), onChange: size => diffSidebarStack.style.setProperty('--commits-height', `${size}px`) });
+splitDivider.attachHandle(splitHandle, event => event.clientY - commitsSection.getBoundingClientRect().top);
+if (typeof ResizeObserver === 'function') new ResizeObserver(syncSplitDivider).observe(diffSidebarStack);
+window.addEventListener('resize', syncSplitDivider);
 const reviewRight = el('div', null, { class: 'review-right' });
 const drawer = el('div', null, { class: 'commit-editor-drawer', hidden: '' });
 const rangeBar = el('div', null, { class: 'review-range-bar' });
 const rangeText = el('span', '', { class: 'review-range-text' });
 const rangeStatus = el('span', '', { class: 'review-range-status', role: 'status' });
-railHead.append(railTitle, railAll); rail.append(railToggle, railHead, railScroll);
-rangeBar.append(rangeText, rangeStatus); reviewRight.append(drawer, rangeBar, diffContainer);
-reviewWorkspace.append(rail, railResizer, reviewRight);
+let copyTimer, copyGen = 0;
+const rangeCopy = button('Copy', async () => {
+  const gen = ++copyGen, text = rangeText.textContent;
+  clearTimeout(copyTimer);
+  try { if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable'); await navigator.clipboard.writeText(text); }
+  catch { if (gen === copyGen) prompt('Copy revset:', text); return; }
+  if (gen !== copyGen) return;
+  rangeCopy.textContent = 'Copied'; rangeCopy.setAttribute('aria-label', 'Copied revset');
+  copyTimer = setTimeout(() => { if (gen === copyGen) resetRangeCopy(); }, 2000);
+});
+rangeCopy.className = 'range-copy-btn';
+function resetRangeCopy() { copyGen++; clearTimeout(copyTimer); rangeCopy.textContent = 'Copy'; rangeCopy.setAttribute('aria-label', 'Copy revset'); }
+resetRangeCopy(); rangeBar.append(rangeText, rangeCopy, rangeStatus); reviewRight.append(drawer, rangeBar, diffContainer);
+reviewWorkspace.append(reviewRight);
 let range = null, rangeAnchor = null, editingChange = null, savedRangeBeforeEdit = null;
 let rangeRequestId = 0, requestedRange = '', rangeError = '';
 const rows = new Map(), openBodies = new Set();
-const railPane = attachResizablePane({ storage, widthKey: 'lavish-hub-rail-width', collapsedKey: 'lavish-hub-rail-collapsed', defaultWidth: 280, minWidth: 190, maxWidth: 460, onChange: updateRailPane });
-function updateRailPane({ width, collapsed }) {
-  reviewWorkspace.style.setProperty('--rail-width', `${collapsed ? 38 : width}px`);
-  rail.classList.toggle('is-collapsed', collapsed);
-  railHead.hidden = railScroll.hidden = collapsed;
-  railToggle.textContent = collapsed ? '»' : '«';
-  railToggle.setAttribute('aria-expanded', String(!collapsed));
-  railToggle.setAttribute('aria-label', collapsed ? 'Expand commits' : 'Collapse commits');
-  railToggle.title = railToggle.getAttribute('aria-label');
-}
-updateRailPane(railPane.getState());
-railPane.attachResizer(railResizer, event => event.clientX - rail.getBoundingClientRect().left);
 function invalidateRange() { rangeRequestId++; requestedRange = ''; rangeError = ''; }
 function manualRange() { if (editingChange) savedRangeBeforeEdit = null; invalidateRange(); }
 function selectCommit(changeId, shift) {
-  manualRange();
+  manualRange(); setCommitsOpen(true);
   if (shift && rangeAnchor && snapshot.commits.some(commit => commit.changeId === rangeAnchor)) range = { start: rangeAnchor, end: changeId };
   else if (range?.start === changeId && range.end === changeId) { range = null; rangeAnchor = null; }
   else { rangeAnchor = changeId; range = { start: changeId, end: changeId }; }
@@ -708,6 +729,8 @@ function renderDrawer(focus = false) {
     heading.append(el('span', '', { class: 'commit-editor-ids' }), el('strong', 'Edit commit description'));
     area = editor(`Description ${commit.changeId.slice(0, 12)}`, state.text, value => { state.text = value; });
     area.className = 'commit-editor'; area.rows = 1; area.wrap = 'off';
+    const resize = () => { area.style.height = 'auto'; area.style.height = `${area.scrollHeight}px`; };
+    area.addEventListener('input', resize);
     const save = button('Save description', async () => {
       if (state.saving) return;
       const submitted = state.text; state.saving = true; renderDrawer(); updateRows();
@@ -735,6 +758,7 @@ function renderDrawer(focus = false) {
   drawer.querySelector('.commit-save').disabled = !!state.saving || commit.immutable || commit.divergent;
   drawer.querySelector('.commit-cancel').disabled = !!state.saving;
   drawer.querySelector('.save-error').textContent = state.message || '';
+  requestAnimationFrame(() => { area.style.height = 'auto'; area.style.height = `${area.scrollHeight}px`; });
   if (focus) area.focus({ preventScroll: true });
 }
 function createRailRow(changeId) {
@@ -744,8 +768,8 @@ function createRailRow(changeId) {
   const pick = button('', event => selectCommit(changeId, event.shiftKey)); pick.className = 'rail-pick';
   pick.append(el('span', '', { class: 'rail-subj' }), el('span', '', { class: 'rail-sub' }));
   const peek = button('⌄', () => { if (openBodies.has(changeId)) openBodies.delete(changeId); else openBodies.add(changeId); updateRows(); });
-  peek.className = 'body-peek-btn'; peek.setAttribute('aria-label', `Toggle description ${changeId.slice(0, 12)}`);
-  const edit = editButton(`Description ${changeId.slice(0, 12)}`, () => openCommitEditor(changeId));
+  peek.className = 'body-peek-btn rail-icon-btn'; peek.setAttribute('aria-label', `Toggle description ${changeId.slice(0, 12)}`);
+  const edit = editButton(`Description ${changeId.slice(0, 12)}`, () => openCommitEditor(changeId)); edit.classList.add('rail-icon-btn');
   const preview = el('div', '', { class: 'rail-body-preview' });
   row.append(graph, pick, peek, edit, preview);
   row.addEventListener('click', event => { if (!event.target.closest('button, .rail-body-preview')) selectCommit(changeId, event.shiftKey); });
@@ -753,7 +777,10 @@ function createRailRow(changeId) {
 }
 function updateRows() {
   const commits = snapshot.commits, indices = selectedIndices();
-  railTitle.textContent = `Commits (${indices ? indices[1] - indices[0] + 1 : commits.length}/${commits.length})`;
+  const count = indices ? indices[1] - indices[0] + 1 : commits.length;
+  railTitle.textContent = !indices ? `All ${count}` : count === 1 ? `${commits[indices[0]].changeId.slice(0, 12)} · 1 of ${commits.length}` : `${count} of ${commits.length} (${commits[indices[1]].changeId.slice(0, 12)}..${commits[indices[0]].changeId.slice(0, 12)})`;
+  railTitle.classList.toggle('is-filtered', !!indices); railAll.hidden = !indices;
+  updateSidebarIndicators();
   const present = new Set(commits.map(commit => commit.changeId));
   for (const [id, row] of rows) if (!present.has(id)) { row.remove(); rows.delete(id); openBodies.delete(id); }
   let empty = railScroll.querySelector('.rail-empty');
@@ -768,10 +795,10 @@ function updateRows() {
     const description = (pendingSave ? state.original : commit.description) || '', [subject, ...bodyLines] = description.split('\n'), body = bodyLines.join('\n').trim();
     const subjectNode = row.querySelector('.rail-subj'); subjectNode.textContent = subject || '(no description set)';
     if (body || subject.length > 50) subjectNode.title = description; else subjectNode.removeAttribute('title');
-    row.querySelector('.rail-sub').textContent = `${commit.changeId.slice(0, 12)}${commit.isWorkingCopy ? ' · @' : ''}`;
+    row.querySelector('.rail-sub').textContent = commit.changeId.slice(0, 12);
     row.classList.toggle('is-selected', !indices || (index >= indices[0] && index <= indices[1]));
     row.querySelector('.rail-line').hidden = index === commits.length - 1;
-    const peek = row.querySelector('.body-peek-btn'); peek.hidden = !body; peek.setAttribute('aria-expanded', String(openBodies.has(commit.changeId)));
+    const peek = row.querySelector('.body-peek-btn'); peek.hidden = !body; peek.setAttribute('aria-expanded', String(openBodies.has(commit.changeId))); peek.textContent = openBodies.has(commit.changeId) ? '▴' : '▾'; peek.classList.toggle('is-active', openBodies.has(commit.changeId));
     const preview = row.querySelector('.rail-body-preview'); preview.hidden = !body || !openBodies.has(commit.changeId); preview.textContent = body;
     const edit = row.querySelector('.commit-edit'); edit.hidden = commit.immutable || commit.divergent; edit.disabled = !!drafts.get(`commit:${editingChange}`)?.saving || !!drafts.get(`commit:${commit.changeId}`)?.saving; edit.classList.toggle('is-editing', editingChange === commit.changeId);
   });
@@ -789,10 +816,12 @@ function updateReview() {
     label = `--from ${previous ? previous.changeId.slice(0, 12) : baseDisplay} --to ${top.changeId.slice(0, 12)}`;
     request = { from: previous?.commitId || snapshot.base, to: top.commitId };
   }
+  if (rangeText.textContent !== label) resetRangeCopy();
   rangeText.textContent = label;
+  const rangeScope = !indices ? 'all' : indices[0] === indices[1] ? `rev:${commits[indices[0]].changeId}` : `range:${commits[indices[1] + 1]?.changeId || 'base'}:${commits[indices[0]].changeId}`;
   const revision = request?.rev || request?.to || snapshot.head;
   const pinnedRange = request?.rev || (request ? `${request.from} → ${request.to}` : `${snapshot.base} → ${snapshot.head}`);
-  const data = { root: config.workspace, range: pinnedRange, rangeSource: 'workspace snapshot', revision, operationId: snapshot.operationId, snapshotVersion: snapshot.version, kind: 'jj', to: revision };
+  const data = { root: config.workspace, range: pinnedRange, rangeScope, rangeSource: 'workspace snapshot', revision, operationId: snapshot.operationId, snapshotVersion: snapshot.version, kind: 'jj', to: revision };
   if (!request) {
     if (requestedRange) invalidateRange();
     rangeStatus.textContent = snapshotLoading() ? 'Refreshing repository snapshot…' : '';
@@ -815,8 +844,8 @@ function updateReview() {
       const key = target.change.toLowerCase(), exact = commits.filter(commit => commit.changeId.toLowerCase() === key);
       const matches = exact.length ? exact : commits.filter(commit => commit.changeId.toLowerCase().startsWith(key));
       if (matches.length === 1) {
-        railPane.setCollapsed(false); const row = rows.get(matches[0].changeId);
-        if (row) { if (railScroll.scrollHeight <= railScroll.clientHeight) row.scrollIntoView({ block: 'nearest' }); else railScroll.scrollTop = Math.max(0, row.offsetTop - railScroll.offsetTop - (railScroll.clientHeight - row.offsetHeight) / 2); row.classList.add('deep-link-highlight'); setTimeout(() => row.classList.remove('deep-link-highlight'), 2500); }
+        sidebarPane.setCollapsed(false); setCommitsOpen(true); const row = rows.get(matches[0].changeId);
+        if (row) { railScroll.scrollTop = Math.max(0, row.getBoundingClientRect().top - railScroll.getBoundingClientRect().top + railScroll.scrollTop - (railScroll.clientHeight - row.offsetHeight) / 2); row.classList.add('deep-link-highlight'); setTimeout(() => row.classList.remove('deep-link-highlight'), 2500); }
       } else { pendingDeepLinkNotice = matches.length ? `Change prefix "${target.change}" is ambiguous (matches ${matches.map(commit => commit.changeId.slice(0, 12)).join(', ')}).` : `Commit "${target.change}" is not in the current snapshot.`; renderDeepLinkNotice(); }
     }
   }
@@ -850,7 +879,7 @@ async function renderViewContent() {
     if (!snapshot) { view.append(notice(snapshotLoading() ? 'Loading repository snapshot…' : 'Repository snapshot unavailable. Refresh after checking the workspace and jj configuration.')); return; }
     if (!(await requireBundle('diff', 'mountLavishDiff', view, generation))) return;
     view.append(reviewWorkspace);
-    if (!diffView) diffView = globalThis.mountLavishDiff(diffContainer, { embedded: true, hideSidebar: true, collapsedByDefault: true, loadDiffFiles: (operationId, fileIndex, version, rangeKey) => action('diffFiles', { operationId, fileIndex, version, rangeKey }) });
+    if (!diffView) diffView = globalThis.mountLavishDiff(diffContainer, { embedded: true, hideSidebar: true, sidebarSlot: filesBody, onFilesChange: ({ total, filtered, filtering, viewed }) => { filesCount.textContent = filtering ? `${filtered}/${total}` : String(total); filesViewed.textContent = `${viewed}/${total}`; }, onFocusFilter: () => { sidebarPane.setCollapsed(false); setFilesOpen(true); }, collapsedByDefault: true, loadDiffFiles: (operationId, fileIndex, version, rangeKey) => action('diffFiles', { operationId, fileIndex, version, rangeKey }) });
     updateReview();
     return;
   }
@@ -953,21 +982,70 @@ async function renderViewContent() {
   } else view.append(area, save);
   view.append(info);
 }
-app.innerHTML = '<header><div><strong>Workspace hub</strong><div id="workspace"></div></div><div><span id="connection" role="status">Connecting…</span> <button id="refresh" type="button">Refresh</button></div></header><div class="layout"><span id="hub-nav-desc-new" hidden>New publication</span><div class="hub-sidebar"><button type="button" class="hub-sidebar-toggle"></button><div class="hub-identity"><div class="hub-session-title"></div><div class="hub-repo-name"></div></div><nav id="navigation" aria-label="Workspace views"></nav></div><div class="pane-resizer" aria-hidden="true"></div><div class="hub-content"><main id="view"></main><div id="frames"></div></div></div>';
+app.innerHTML = `<header><div><strong>Workspace hub</strong><div id="workspace"></div></div><div><span id="connection" role="status">Connecting…</span> <button id="refresh" type="button">Refresh</button></div></header><div class="layout"><span id="hub-nav-desc-new" hidden>New publication</span><aside class="hub-sidebar" aria-label="Workspace navigation"><div class="hub-top"><div class="hub-identity-row"><button type="button" class="hub-sidebar-toggle"></button><div class="hub-identity"><div class="hub-session-title"></div><div class="hub-repo-name"></div></div></div><div class="collapsed-indicators"><button type="button" class="collapsed-dot is-unread"></button><button type="button" class="collapsed-dot is-filtered"></button></div><div class="hub-strip" role="navigation" aria-label="Hub views"><button type="button" data-hub-strip-id="diff">Diff</button><button type="button" data-hub-strip-id="tasks">Tasks</button><div class="docs-trigger-wrap"><button type="button" class="docs-toggle" aria-controls="hub-docs-panel">Docs ▾ <span id="strip-unread-badge" class="nav-badge nav-badge-new"></span></button></div></div><div class="hub-docs-popover" id="hub-docs-panel"><div class="nav-docs-wrap"><div class="nav-docs-primary"></div><details class="nav-older"><summary>Older (<span class="nav-older-count">0</span>)</summary><div class="nav-older-list"></div></details></div></div></div><nav id="navigation" aria-label="Workspace views"><div class="nav-primary"><button type="button" data-hub-id="diff">Diff</button><button type="button" data-hub-id="tasks">Tasks</button></div></nav></aside><div class="pane-resizer" aria-hidden="true"></div><div class="hub-content"><main id="view"></main><div id="frames"></div></div></div>`;
 const sidebar = document.querySelector('.hub-sidebar'), sidebarToggle = document.querySelector('.hub-sidebar-toggle');
+sidebar.append(diffSidebarStack);
+const docsPanel = document.querySelector('#hub-docs-panel'), docsTrigger = document.querySelector('.docs-trigger-wrap'), docsToggle = document.querySelector('.docs-toggle');
+let docsPinned = false, docsHovered = false, docsTimer;
+function updateSidebarVisibility() {
+  const collapsed = sidebarPane.getState().collapsed, diff = selected === 'diff';
+  if (!documents.length) { docsPinned = false; docsHovered = false; }
+  sidebar.querySelector('.hub-identity').hidden = collapsed;
+  sidebar.querySelector('#navigation').hidden = collapsed || diff;
+  sidebar.querySelector('.hub-strip').hidden = collapsed || !diff;
+  diffSidebarStack.hidden = collapsed || !diff;
+  docsTrigger.hidden = !documents.length;
+  docsPanel.hidden = collapsed || !diff || !documents.length || !(docsPinned || docsHovered);
+  docsPanel.classList.toggle('is-pinned', docsPinned);
+  docsToggle.setAttribute('aria-expanded', String(!docsPanel.hidden));
+  sidebar.querySelector('.collapsed-indicators').hidden = !collapsed;
+  document.querySelector('.pane-resizer').hidden = collapsed;
+  for (const b of sidebar.querySelectorAll('[data-hub-strip-id]')) { if (b.dataset.hubStripId === selected) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  syncSplitDivider();
+}
+function updateSidebarIndicators() {
+  const unread = documents.filter(doc => doc.viewedVersion !== doc.version).length;
+  const badge = document.querySelector('#strip-unread-badge'), unreadDot = sidebar.querySelector('.is-unread'), filteredDot = sidebar.querySelector('.is-filtered.collapsed-dot');
+  badge.hidden = !unread; badge.textContent = String(unread);
+  unreadDot.hidden = !unread; unreadDot.setAttribute('aria-label', `${unread} unread documents`); unreadDot.title = unreadDot.getAttribute('aria-label');
+  const indices = selected === 'diff' && range && snapshot ? selectedIndices() : null;
+  filteredDot.hidden = !indices;
+  filteredDot.setAttribute('aria-label', `${indices ? indices[1] - indices[0] + 1 : 0} filtered commits`); filteredDot.title = filteredDot.getAttribute('aria-label');
+}
 function updateSidebar({ width, collapsed }) {
   document.querySelector('#app > .layout').style.setProperty('--hub-sidebar-width', `${collapsed ? 38 : width}px`);
   sidebar.classList.toggle('is-collapsed', collapsed);
-  sidebar.querySelector('.hub-identity').hidden = sidebar.querySelector('#navigation').hidden = collapsed;
   sidebarToggle.textContent = collapsed ? '»' : '«';
   sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
   sidebarToggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
   sidebarToggle.title = sidebarToggle.getAttribute('aria-label');
+  updateSidebarVisibility(); updateSidebarIndicators();
 }
-const sidebarPane = attachResizablePane({ storage, widthKey: 'lavish-hub-sidebar-width', collapsedKey: 'lavish-hub-sidebar-collapsed', defaultWidth: 208, minWidth: 160, maxWidth: 420, onChange: updateSidebar });
+const sidebarPane = attachResizablePane({ storage, widthKey: 'lavish-hub-sidebar-width', collapsedKey: 'lavish-hub-sidebar-collapsed', defaultWidth: 290, minWidth: 210, maxWidth: 440, onChange: updateSidebar });
 updateSidebar(sidebarPane.getState());
 sidebarToggle.addEventListener('click', () => sidebarPane.setCollapsed(!sidebarPane.getState().collapsed));
 sidebarPane.attachResizer(document.querySelector('.pane-resizer'), event => event.clientX - sidebar.getBoundingClientRect().left);
+for (const b of sidebar.querySelectorAll('[data-hub-id], [data-hub-strip-id]')) b.addEventListener('click', () => select(b.dataset.hubId || b.dataset.hubStripId));
+document.querySelector('.nav-older').addEventListener('toggle', event => olderDisclosure.onUserToggle(event.currentTarget));
+sidebar.querySelector('.is-unread').addEventListener('click', () => {
+  if (selected === 'diff') docsPinned = true;
+  sidebarPane.setCollapsed(false);
+  (selected === 'diff' ? docsToggle : sidebar.querySelector('#navigation button'))?.focus();
+});
+sidebar.querySelector('.collapsed-dot.is-filtered').addEventListener('click', () => { sidebarPane.setCollapsed(false); setCommitsOpen(true); commitsToggle.focus(); });
+docsToggle.addEventListener('click', () => { clearTimeout(docsTimer); docsPinned = !docsPinned; docsHovered = false; updateSidebarVisibility(); });
+for (const node of [docsTrigger, docsPanel]) {
+  node.addEventListener('mouseenter', () => { clearTimeout(docsTimer); if (!docsPinned) docsTimer = setTimeout(() => { docsHovered = true; updateSidebarVisibility(); }, 120); });
+  node.addEventListener('mouseleave', () => { clearTimeout(docsTimer); if (!docsPinned) docsTimer = setTimeout(() => { docsHovered = false; updateSidebarVisibility(); }, 180); });
+}
+document.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === '\\') { event.preventDefault(); sidebarPane.setCollapsed(!sidebarPane.getState().collapsed); }
+  else if (event.key === 'Escape' && !docsPanel.hidden && (!docsPinned || docsPanel.contains(document.activeElement))) {
+    const restoreFocus = docsPanel.contains(document.activeElement);
+    clearTimeout(docsTimer); docsPinned = false; docsHovered = false; updateSidebarVisibility();
+    if (restoreFocus) docsToggle.focus();
+  }
+});
 document.querySelector('#view').addEventListener('click', event => {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest?.('a[href]');

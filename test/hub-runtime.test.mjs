@@ -524,6 +524,7 @@ test('hub foreground owner rejects duplicates and stops without a relay', async 
   await diffPage.getByRole('button', { name: 'Add comment' }).click();
   const comment = diffPage.getByPlaceholder('Write a comment');
   await comment.fill('Unqueued annotation');
+  await diffPage.locator('.docs-toggle').click();
   await diffPage.getByRole('button', { name: 'inside.html', exact: true }).click();
   await diffPage.getByRole('button', { name: 'Keep editing' }).click();
   assert.equal(await comment.inputValue(), 'Unqueued annotation');
@@ -549,6 +550,7 @@ test('hub foreground owner rejects duplicates and stops without a relay', async 
   assert.equal(await siblingPage.getByAltText('asset').evaluate(el => el.naturalWidth), 2);
   async function openInsideIfOlder(page, item = page.locator('button[data-hub-id="inside"]')) {
     await item.waitFor({ state: 'attached' });
+    if (await page.locator('.hub-strip').isVisible() && !await page.locator('#hub-docs-panel').isVisible()) await page.locator('.docs-toggle').click();
     if (await item.evaluate(el => Boolean(el.closest('details:not([open])')))) await page.locator('.nav-older summary').click();
   }
   for (const fromHub of [true, false]) {

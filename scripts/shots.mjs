@@ -19,6 +19,7 @@ async function ready(page, variant, artifact, source) {
   if (variant.kind === 'hub') {
     await frame.getByText('Connected', { exact: true }).waitFor();
     if (['dirty', 'conflict', 'disconnected'].includes(variant.name)) {
+      await frame.locator('#btn-commits-toggle').click();
       await frame.getByRole('button', { name: /Edit Description/ }).first().click();
       await frame.getByRole('textbox', { name: /Description/ }).fill('An unsaved description draft');
       if (variant.name === 'conflict') {

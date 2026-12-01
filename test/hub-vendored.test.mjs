@@ -535,6 +535,7 @@ test('hub opens with the vendored server rather than PATH and polls its protocol
   await frame.locator('[data-gutter] [data-line-type="change-addition"]').first().hover();
   await frame.getByRole('button', { name: 'Add comment' }).click();
   await comment.fill('Keep this comment');
+  await frame.locator('.docs-toggle').click();
   await frame.getByRole('button', { name: 'Review', exact: true }).click();
   await dialog.getByRole('button', { name: 'Keep editing' }).click();
   assert.equal(await comment.inputValue(), 'Keep this comment');
@@ -557,6 +558,7 @@ test('hub opens with the vendored server rather than PATH and polls its protocol
   const markdown = path.join(dir, 'notes.md');
   await writeFile(markdown, '# Notes\nOriginal\n');
   await run(process.execPath, [path.resolve('bin/lavish-hub'), 'publish', markdown, '--id', 'notes', '--title', 'Notes', '--workspace', repo], { env });
+  await frame.locator('.docs-toggle').click();
   const notesButton = frame.getByRole('button', { name: 'Notes', exact: true });
   await notesButton.waitFor();
   assert.equal(await notesButton.getAttribute('data-unseen'), 'true');

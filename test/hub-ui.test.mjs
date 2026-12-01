@@ -37,6 +37,7 @@ test('hub sidebar hides and restores artifacts without acknowledging unread', { 
   const page = await browser.newPage({ viewport: { width: 500, height: 800 } });
   const css = await readFile(new URL('../web/hub.css', import.meta.url), 'utf8');
   await page.setContent(`<style>${css}</style><div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: '/workspace' })}</script><script type="module">${script}</script>`);
+  await page.locator('.hub-strip [data-hub-strip-id="tasks"]').click();
   const hide = page.getByRole('button', { name: 'Hide Review' });
   await hide.focus(); await hide.press('Enter');
   const details = page.locator('.nav-older');
@@ -91,6 +92,7 @@ test('hub sidebar defers auto-collapse while reading and omits toggle without ve
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>${await markdownBundle()}</script><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: '/workspace' })}</script><script type="module">${script}</script>`);
+  await page.locator('.docs-toggle').click();
   await page.getByRole('button', { name: 'Outdated', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Hide Fixture' }).count(), 0);
   await page.getByRole('button', { name: 'Outdated', exact: true }).click();
@@ -99,7 +101,7 @@ test('hub sidebar defers auto-collapse while reading and omits toggle without ve
   await new Promise(resolve => setTimeout(resolve, 2500));
   assert.ok(polls > afterOpen);
   assert.equal(outdated.collapsed, true);
-  assert.equal(await page.locator('.nav-primary [data-hub-id="outdated"]').count(), 1);
+  assert.equal(await page.locator('.nav-docs-primary [data-hub-id="outdated"]').count(), 1);
   assert.equal(await page.locator('.nav-older').isVisible(), false);
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('.nav-older [data-hub-id="outdated"]'));
@@ -117,7 +119,7 @@ test('sidebar uses workspace name until a session title is set', { timeout: 3000
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: '/workspace/child', workspaceName: 'child', repoName: 'repo' })}; globalThis.mountLavishDiff=()=>({ hide() {}, update() {} }); globalThis.lavish={setDocumentMeta: value => { globalThis.metaTitle=value.title; }};</script><script type="module">${script}</script>`);
-  await page.getByText('No commits in this range.').waitFor();
+  await page.getByText('No commits in this range.').waitFor({ state: 'attached' });
   assert.equal(await page.locator('.hub-repo-name').textContent(), 'child');
   assert.equal(await page.locator('.hub-session-title').isVisible(), false);
   await page.waitForFunction(() => document.title === 'repo');
@@ -217,7 +219,7 @@ test('hub gives up on a navigation the owner never answers and lets the next one
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
   for (const deadline = Date.now() + 5000; navigations.length < 2 && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 25));
   assert.deepEqual(navigations, ['tasks', 'diff']);
-  await page.locator('#navigation [aria-current="page"]', { hasText: 'Diff' }).waitFor();
+  await page.locator('.hub-strip [aria-current="page"]', { hasText: 'Diff' }).waitFor();
   await page.getByText('Hub actions are unreachable.', { exact: false }).waitFor({ state: 'detached' });
 });
 
@@ -297,6 +299,7 @@ test('hub keeps description drafts across navigation and stale saves', { timeout
   const css = await readFile(path.join(dist, 'diff.css'), 'utf8');
   const page = await browser.newPage(); page.setDefaultTimeout(5000);
   await page.setContent(`<html data-theme="light"><style>@scope (.hub-diff) { ${css} } .hub-diff { height: 600px; display: flex; flex-direction: column }</style><div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: '/workspace' })}; globalThis.queued=[]; globalThis.lavish={queuePromptAcknowledged:async (...args)=>{queued.push(args);return {status:'accepted'}},releaseQueueRequest:()=>{},sendQueuedPrompts:()=>{throw new Error('send failed')}};</script><script>${bundle.replaceAll('</script', '<\\/script')}</script><script>${markdown.replaceAll('</script', '<\\/script')}</script><script type="module">${script}</script>`);
+  await page.locator('#btn-commits-toggle').click();
   await assertEditButton(page.getByRole('button', { name: 'Edit Description aaaaaaaaaaaa' }), 'Edit Description aaaaaaaaaaaa');
   const description = page.getByRole('textbox', { name: /Description/ });
   await description.waitFor();

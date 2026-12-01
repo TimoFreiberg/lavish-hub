@@ -13,13 +13,13 @@ const bundle = (await build({ entryPoints: ['web/diff-app.mjs'], bundle: true, w
 const patch = name => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -5 +5 @@\n-old\n+new\n`;
 const fullRange = '--from fork_point(trunk() | @) --to @';
 
-async function fixture(t, { opaque = false, rangeHandler } = {}) {
+async function fixture(t, { opaque = false, rangeHandler, documents = [], openCommits = true, manyFiles = false, sessionTitle = '' } = {}) {
   const commits = Array.from({ length: 24 }, (_, i) => ({ changeId: String.fromCharCode(97 + i).repeat(32), commitId: i.toString(16).padStart(40, '0'), description: i === 1 ? 'Subject without body' : `Subject ${i}\n\nBody ${i}`, isWorkingCopy: i === 0 }));
-  const snapshot = { operationId: 'f'.repeat(128), version: 'v1', base: 'a'.repeat(40), head: 'b'.repeat(40), baseDisplay: 'fork_point(trunk() | @)', headDisplay: '@', commits, patch: patch('a.txt') + patch('b.txt') };
+  const snapshot = { operationId: 'f'.repeat(128), version: 'v1', base: 'a'.repeat(40), head: 'b'.repeat(40), baseDisplay: 'fork_point(trunk() | @)', headDisplay: '@', commits, patch: manyFiles ? Array.from({ length: 60 }, (_, i) => patch(`file-${String(i).padStart(2, '0')}.txt`)).join('') : patch('a.txt') + patch('b.txt') };
   const calls = [], saves = [], expansions = [];
   let conflict = false;
   const transport = await createHubTransport({
-    status: () => ({ available: true, selected: 'diff' }), documents: () => ({ documents: [] }), snapshot: () => structuredClone(snapshot), navigate: () => ({}),
+    status: () => ({ available: true, selected: 'diff', title: sessionTitle }), documents: () => ({ documents }), snapshot: () => structuredClone(snapshot), navigate: () => ({}),
     diffRange: request => { calls.push(request); return rangeHandler ? rangeHandler(request) : { patch: patch('a.txt') + patch('c.txt'), version: 'range-version', rangeKey: JSON.stringify(request) }; },
     describe: request => { saves.push(request); return conflict ? { status: 'conflict', reason: 'stale', current: [{ description: 'External' }] } : { status: 'saved', current: { commitId: request.commitId, description: request.description } }; },
     diffFiles: request => { expansions.push(request); return { oldFile: { name: 'a.txt', contents: 'one\ntwo\nthree\nfour\nold\n' }, newFile: { name: 'a.txt', contents: 'one\ntwo\nthree\nfour\nnew\n' } }; },
@@ -29,7 +29,7 @@ async function fixture(t, { opaque = false, rangeHandler } = {}) {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   page.setDefaultTimeout(5000);
-  const config = JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' });
+  const config = JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test', sessionTitle });
   const mockFetch = opaque ? `globalThis.fetch=async (_,init) => { const operation=JSON.parse(init.body).operation; const result=operation==='status' ? {available:true,selected:'diff'} : operation==='documents' ? {documents:[]} : operation==='snapshot' ? ${JSON.stringify(snapshot)} : {}; return {ok:true,json:async()=>({result})}; };` : '';
   const html = `<style>${css} @scope (.hub-diff) { ${diffCss} }</style><div id="app"></div><script>globalThis.hubConfig=${config}; globalThis.lavishPreview=true; globalThis.queued=[]; globalThis.lavish={queuePromptAcknowledged:async (...args)=>{queued.push(args);return {status:'accepted'}},releaseQueueRequest:()=>{}}; ${mockFetch}</script><script>${bundle.replaceAll('</script', '<\\/script')}</script><script>${lifecycle}</script><script type="module">${app}</script>`;
   if (opaque) {
@@ -37,15 +37,140 @@ async function fixture(t, { opaque = false, rangeHandler } = {}) {
     await page.setContent('<iframe sandbox="allow-scripts" src="http://hub.test/hub.html" style="width:1200px;height:800px"></iframe>');
   } else await page.setContent(html);
   const view = opaque ? page.frameLocator('iframe') : page;
-  await view.locator('.rail-row').first().waitFor();
+  await view.locator('.review-range-text').waitFor();
+  if (openCommits) { await view.locator('#btn-commits-toggle').click(); await view.locator('.rail-row').first().waitFor(); }
   return { page, view, commits, snapshot, calls, saves, expansions, setConflict: value => { conflict = value; } };
 }
+
+test('unified sidebar toggle, indicators, docs popover and split', { timeout: 30000 }, async t => {
+  const documents = [{ id: 'guide', title: 'Guide', version: 'v1', viewedVersion: '', source: 'guide.md' }];
+  const { page } = await fixture(t, { documents, openCommits: false, sessionTitle: 'Unified sidebar session title' });
+  const toggle = page.locator('.hub-sidebar-toggle'), sidebar = page.locator('.hub-sidebar');
+  assert.equal((await sidebar.boundingBox()).width, 290);
+  assert.ok((await page.locator('.hub-identity').boundingBox()).height > 28);
+  assert.equal(await page.locator('#commits-body').isVisible(), false);
+  const before = await toggle.boundingBox(), box = await sidebar.boundingBox();
+  assert.equal(before.x - box.x, 5); assert.equal(before.y - box.y, 6);
+  await toggle.click();
+  const after = await toggle.boundingBox(); assert.equal(after.x, before.x); assert.equal(after.y, before.y);
+  assert.equal((await sidebar.boundingBox()).width, 38);
+  assert.equal(await page.locator('.collapsed-dot.is-unread').isVisible(), true);
+  await page.locator('.collapsed-dot.is-unread').click();
+  assert.equal(await page.locator('#hub-docs-panel').isVisible(), true);
+  assert.equal(await page.locator('#hub-docs-panel').evaluate(node => node.classList.contains('is-pinned')), true);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.docs-toggle')), true);
+  await page.locator('.docs-toggle').click();
+  const sectionY = (await page.locator('.commits-section').boundingBox()).y;
+  await page.locator('.hub-sidebar-toggle').hover(); await page.locator('.docs-toggle').hover(); await page.locator('#hub-docs-panel').waitFor();
+  assert.equal((await page.locator('.commits-section').boundingBox()).y, sectionY);
+  await page.locator('.docs-toggle').click();
+  await page.locator('#hub-docs-panel button[data-hub-id="guide"]').focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#hub-docs-panel').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.docs-toggle')), true);
+  await page.locator('#btn-commits-toggle').click();
+  const divider = page.locator('.split-divider'); assert.equal(await divider.isVisible(), true);
+  const width = (await sidebar.boundingBox()).width, size = Number(await divider.getAttribute('aria-valuenow'));
+  const stackMax = await page.locator('.diff-sidebar-stack').evaluate(node => Math.max(110, Math.round(node.getBoundingClientRect().height - 120)));
+  assert.equal(Number(await divider.getAttribute('aria-valuemax')), stackMax);
+  await divider.focus(); await page.keyboard.press('ArrowDown');
+  assert.equal(Number(await divider.getAttribute('aria-valuenow')), size + 24);
+  assert.equal((await sidebar.boundingBox()).width, width);
+  const dividerBox = await divider.boundingBox();
+  await page.mouse.move(dividerBox.x + dividerBox.width / 2, dividerBox.y + dividerBox.height / 2);
+  await page.mouse.down(); await page.mouse.move(dividerBox.x + dividerBox.width / 2, dividerBox.y + 40); await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute('aria-valuenow')) > size + 24);
+  assert.equal((await sidebar.boundingBox()).width, width);
+  await divider.dblclick(); assert.equal(Number(await divider.getAttribute('aria-valuenow')), 220);
+  await page.setViewportSize({ width: 1200, height: 380 });
+  await page.waitForFunction(() => Number(document.querySelector('.split-divider')?.getAttribute('aria-valuenow')) < 220);
+  const shortMax = Number(await divider.getAttribute('aria-valuemax'));
+  assert.ok(shortMax < 220);
+  assert.equal(Number(await divider.getAttribute('aria-valuenow')), shortMax);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForFunction(() => Number(document.querySelector('.split-divider')?.getAttribute('aria-valuenow')) === 220);
+  await page.locator('.rail-pick').first().click(); await toggle.click();
+  assert.equal(await page.locator('.collapsed-dot.is-filtered').isVisible(), true);
+  await page.locator('.collapsed-dot.is-filtered').click(); assert.equal(await page.locator('#commits-body').isVisible(), true);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#btn-commits-toggle')), true);
+  await page.keyboard.press('Control+\\'); assert.equal((await sidebar.boundingBox()).width, 38);
+});
+
+test('empty Docs, narrow flow, commit actions and range copy', { timeout: 30000 }, async t => {
+  const { page } = await fixture(t, { openCommits: false });
+  assert.equal(await page.locator('.docs-trigger-wrap').isVisible(), false);
+  assert.equal(await page.locator('#hub-docs-panel').isVisible(), false);
+  assert.equal(await page.locator('.commits-section .section-summary').textContent(), 'All 24');
+  await page.locator('#btn-commits-toggle').click();
+  const row = page.locator('.rail-row').first(), action = row.locator('.commit-edit');
+  await page.locator('.hub-sidebar-toggle').hover();
+  assert.equal(await action.evaluate(node => getComputedStyle(node).opacity), '0');
+  await row.hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.rail-row .commit-edit')).opacity === '1');
+  await page.locator('.hub-sidebar-toggle').hover(); await action.focus();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.rail-row .commit-edit')).opacity === '1');
+  await action.click();
+  const editor = page.locator('.commit-editor-drawer textarea');
+  const initialHeight = (await editor.boundingBox()).height;
+  await editor.fill(Array.from({ length: 12 }, (_, i) => `Line ${i}`).join('\n'));
+  assert.ok((await editor.boundingBox()).height > initialHeight);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { globalThis.copied = text; } } }));
+  const copy = page.locator('.range-copy-btn'); await copy.click();
+  assert.equal(await copy.textContent(), 'Copied'); assert.equal(await copy.getAttribute('aria-label'), 'Copied revset');
+  assert.equal(await page.evaluate(() => globalThis.copied), fullRange);
+  await row.locator('.rail-pick').click();
+  assert.equal(await copy.textContent(), 'Copy'); assert.equal(await copy.getAttribute('aria-label'), 'Copy revset');
+  await page.waitForFunction(() => document.querySelector('.review-range-status').textContent === '');
+  await page.locator('.file-tree').waitFor();
+  await page.setViewportSize({ width: 480, height: 900 });
+  assert.equal(await page.locator('.split-divider').isVisible(), false);
+  assert.equal(await page.locator('.pane-resizer').isVisible(), false);
+  for (const selector of ['.commit-rail-scroll', '.file-tree']) {
+    assert.deepEqual(await page.locator(selector).evaluate(node => [getComputedStyle(node).overflowY, getComputedStyle(node).flexGrow]), ['visible', '0']);
+  }
+  assert.ok((await page.locator('.files-section').boundingBox()).y >= (await page.locator('.commits-section').boundingBox()).y);
+  assert.equal(await action.evaluate(node => getComputedStyle(node).opacity), '1');
+});
+
+test('sidebar file filter survives range changes and toolbar tracks viewed files', { timeout: 30000 }, async t => {
+  const { page } = await fixture(t);
+  const filter = page.getByRole('textbox', { name: 'Filter files' });
+  await page.locator('.file-link[data-path="a.txt"]').waitFor();
+  await filter.fill('a.txt');
+  assert.equal(await page.locator('.file-link').count(), 1);
+  await page.locator('.file-link[data-path="a.txt"]').click();
+  await page.getByRole('button', { name: 'Collapse a.txt' }).waitFor();
+  await page.locator('.file-viewed-btn[data-path="a.txt"]').click();
+  assert.equal(await page.locator('.page-header .progress-fill').evaluate(node => node.style.width), '50%');
+  await page.locator('.rail-pick').first().click();
+  await page.waitForFunction(() => document.querySelector('.review-range-status').textContent === '');
+  assert.equal(await filter.inputValue(), 'a.txt');
+  assert.equal(await page.locator('.file-link').count(), 1);
+  assert.equal(await page.locator('.sidebar-stats').count(), 0);
+  await filter.press('Escape'); assert.equal(await filter.inputValue(), '');
+});
+
+test('viewport scroll pauses tree auto-scroll while the pointer is in the sidebar', { timeout: 30000 }, async t => {
+  const { page } = await fixture(t, { openCommits: false, manyFiles: true });
+  const tree = page.locator('.file-tree'), viewport = page.locator('.hub-diff .viewport');
+  await page.locator('.file-link[data-path="file-59.txt"]').waitFor();
+  await tree.hover();
+  await viewport.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await page.waitForFunction(() => Number(document.querySelector('.file-link[aria-current]')?.dataset.index) > 30);
+  assert.equal(await tree.evaluate(node => node.scrollTop), 0);
+  await viewport.hover();
+  await viewport.evaluate(node => { node.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelector('.file-link[data-path="file-00.txt"]')?.hasAttribute('aria-current'));
+  await viewport.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await page.waitForFunction(() => document.querySelector('.file-tree').scrollTop > 0);
+});
 
 test('full_viewport_diff_layout', { timeout: 30000 }, async t => {
   const { page } = await fixture(t);
   assert.equal(await page.locator('#app.is-diff-view').count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Diff', exact: true }).getAttribute('aria-current'), 'page');
-  for (const name of ['Commits', 'Changes']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0);
+  assert.equal(await page.locator('.commit-rail,.rail-resizer').count(), 0);
   assert.equal(await page.evaluate(() => document.querySelector('#app').getBoundingClientRect().height === innerHeight && document.documentElement.scrollWidth <= innerWidth), true);
   await page.setViewportSize({ width: 480, height: 900 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -56,7 +181,7 @@ test('commit_rail_order_and_clean_rows', { timeout: 30000 }, async t => {
   const { page, commits } = await fixture(t);
   const rows = page.locator('.rail-row');
   assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.dataset.changeId)), commits.map(commit => commit.changeId));
-  assert.match(await rows.first().locator('.rail-sub').textContent(), / · @$/);
+  assert.equal(await rows.first().locator('.rail-sub').textContent(), commits[0].changeId.slice(0, 12));
   assert.doesNotMatch(await rows.nth(1).locator('.rail-sub').textContent(), /@/);
   assert.equal(await page.locator('.commit-stat,.stat-add,.stat-remove').count(), 0);
   assert.equal(await page.locator('.rail-row').count(), 24);
@@ -79,20 +204,18 @@ test('sidebar_and_rail_collapse_resize_and_opaque_fallback', { timeout: 30000 },
   await view.locator('.hub-sidebar-toggle').click();
   assert.equal(await view.locator('#navigation').isVisible(), false);
   await view.locator('.hub-sidebar-toggle').click();
-  await view.locator('.rail-toggle').click();
+  await view.locator('#btn-commits-toggle').click();
   assert.equal(await view.locator('.commit-rail-scroll').isVisible(), false);
-  await view.locator('.rail-toggle').click();
-  for (const [selector, pane] of [['.pane-resizer', '.hub-sidebar'], ['.rail-resizer', '.commit-rail']]) {
-    const before = (await view.locator(pane).boundingBox()).width;
-    const resizer = view.locator(selector);
-    const box = await resizer.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + 20); await page.mouse.down(); await page.mouse.move(box.x + 80, box.y + 20); await page.mouse.up();
-    assert.ok((await view.locator(pane).boundingBox()).width > before);
-  }
-  const width = (await view.locator('.commit-rail').boundingBox()).width;
-  await view.locator('.rail-toggle').click();
-  await view.locator('.rail-toggle').click();
-  assert.equal((await view.locator('.commit-rail').boundingBox()).width, width);
+  await view.locator('#btn-commits-toggle').click();
+  const before = (await view.locator('.hub-sidebar').boundingBox()).width;
+  const box = await view.locator('.pane-resizer').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 20); await page.mouse.down(); await page.mouse.move(box.x + 80, box.y + 20); await page.mouse.up();
+  assert.ok((await view.locator('.hub-sidebar').boundingBox()).width > before);
+  await view.locator('.pane-resizer').dblclick();
+  assert.equal((await view.locator('.hub-sidebar').boundingBox()).width, 290);
+  await view.locator('.hub-sidebar-toggle').click();
+  await view.locator('.hub-sidebar-toggle').click();
+  assert.equal((await view.locator('.hub-sidebar').boundingBox()).width, 290);
   assert.equal(await view.locator('.commit-rail-scroll').isVisible(), true);
 });
 
@@ -107,7 +230,7 @@ test('commit_rail_preserves_scroll_and_dom_on_selection_and_edit', { timeout: 30
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   assert.equal(await page.evaluate(() => savedScroll === document.querySelector('.commit-rail-scroll') && savedRow === savedScroll.lastElementChild && savedScroll.scrollTop === savedTop), true);
   const id = await last.getAttribute('data-change-id');
-  await page.locator('.rail-toggle').click();
+  await page.locator('#btn-commits-toggle').click();
   await page.evaluate(changeId => { const link = document.createElement('a'); link.href = `?view=diff&change=${changeId}`; link.textContent = 'Open commit'; document.querySelector('.review-range-bar').append(link); }, id.slice(0, 12));
   await page.getByText('Open commit').click();
   await page.locator('.rail-row.deep-link-highlight').waitFor();
@@ -265,7 +388,7 @@ test('an invalid initial view falls back to diff', { timeout: 30000 }, async t =
   await page.route('http://hub.test/**', route => route.fulfill({ contentType: 'text/html', body: html }));
   await page.setContent('<iframe sandbox="allow-scripts" src="http://hub.test/hub.html?view=unknown"></iframe>');
   const frame = page.frameLocator('iframe');
-  await frame.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await frame.locator('.review-range-text').waitFor({ timeout: 5000 });
   assert.equal(await frame.locator('.deep-link-notice').textContent(), 'Unknown view "unknown".');
   assert.equal(await frame.getByRole('button', { name: 'Diff', exact: true }).getAttribute('aria-current'), 'page');
 });

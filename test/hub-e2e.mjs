@@ -95,6 +95,7 @@ try {
   let frame = await (await hubFrame.elementHandle()).contentFrame();
   await until(() => assets.filter(item => item.url.endsWith('.js')).length >= 3);
   const cold = assets.filter(item => item.url.endsWith('.js')).slice(-3).map(item => ({ ...item }));
+  await hub.locator('.docs-toggle').click();
   await hub.getByRole('button', { name: 'Review', exact: true }).click();
   await page.frameLocator('#artifact').getByRole('heading', { name: 'Published hub review' }).waitFor({ timeout: 20000 });
   const warmStart = assets.length;
@@ -228,7 +229,7 @@ try {
     await route.fulfill({ json: { result }, headers: { 'access-control-allow-origin': '*' } });
   });
   await exportPage.goto(pathToFileURL(exportPath).href);
-  await exportPage.getByText('No commits in this range.').waitFor({ timeout: 10000 });
+  await exportPage.locator('.review-range-text').waitFor({ timeout: 10000 });
   assert.equal(await exportPage.evaluate(() => typeof globalThis.hubMarkdownRenderer), 'undefined');
   await exportPage.getByRole('button', { name: 'Tasks', exact: true }).click();
   await exportPage.locator('.hub-markdown h1').filter({ hasText: 'Exported tasks' }).waitFor({ timeout: 10000 });
@@ -240,11 +241,13 @@ try {
   const markdown = path.join(dir, 'notes.md');
   await writeFile(markdown, '# Original\n\n[Open file](?view=diff&file=worker-check.js&line=1)\n');
   await run(process.execPath, [cli, 'publish', markdown, '--id', 'notes', '--workspace', repo]);
+  if (!await page.frameLocator('#artifact').locator('#hub-docs-panel').isVisible()) await page.frameLocator('#artifact').locator('.docs-toggle').click();
   await page.frameLocator('#artifact').getByRole('button', { name: 'notes.md', exact: true }).click({ timeout: 20000 });
   await page.frameLocator('#artifact').locator('.hub-markdown h1').filter({ hasText: 'Original' }).waitFor({ timeout: 20000 });
   if (await page.locator('#annotation').getAttribute('aria-pressed') !== 'true') await page.locator('#annotation').click();
   await page.frameLocator('#artifact').getByRole('link', { name: 'Open file' }).click();
   await page.frameLocator('#artifact').locator('.hub-diff [data-file="worker-check.js"]').waitFor({ timeout: 20000 });
+  if (!await page.frameLocator('#artifact').locator('#hub-docs-panel').isVisible()) await page.frameLocator('#artifact').locator('.docs-toggle').click();
   await page.frameLocator('#artifact').getByRole('button', { name: 'notes.md', exact: true }).click();
   await page.frameLocator('#artifact').getByRole('button', { name: 'Edit Document Markdown' }).click();
   const editor = page.frameLocator('#artifact').getByRole('textbox', { name: 'Document Markdown' });

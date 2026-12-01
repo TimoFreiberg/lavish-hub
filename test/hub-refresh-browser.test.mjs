@@ -29,12 +29,12 @@ test('navigation renders before snapshot and serializes delayed owner updates', 
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('heading', { name: 'Tasks' }).waitFor({ timeout: 3000 });
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await page.locator('#navigation [aria-current="page"]', { hasText: 'Diff' }).waitFor({ timeout: 3000 });
+  await page.locator('.hub-strip [aria-current="page"]', { hasText: 'Diff' }).waitFor({ timeout: 3000 });
   assert.deepEqual(navigations, ['tasks']);
   releaseNavigation();
   await assertEventually(() => assert.deepEqual(navigations, ['tasks', 'diff']));
   releaseSnapshot();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   assert.equal(selected, 'diff');
 });
 
@@ -50,7 +50,7 @@ test('URL changes correct stale ready replacements and retry the resolved view',
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}; globalThis.updates=[]; globalThis.lavish={syncUrl: update => updates.push(update)};</script><script type="module">${script}</script>`);
-  await page.getByText('No commits in this range.').waitFor();
+  await page.locator('.review-range-text').waitFor();
   await page.evaluate(() => { window.dispatchEvent(new Event('lavish:ready')); window.dispatchEvent(new CustomEvent('lavish:urlChange', { detail: { view: 'tasks', hash: '#top' } })); });
   await page.getByRole('heading', { name: 'Tasks' }).waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('lavish:ready')));
@@ -67,7 +67,8 @@ test('URL changes are ignored after cross-page navigation is confirmed', { timeo
   await page.route('http://app.test/**', route => route.fulfill({ contentType: 'text/html', body: route.request().url().endsWith('/hub.html') ? content : '<iframe id="app-frame" src="/hub.html"></iframe>' }));
   await page.goto('http://app.test/');
   const app = page.frameLocator('#app-frame');
-  await app.getByText('No commits in this range.').waitFor();
+  await app.locator('.review-range-text').waitFor();
+  await app.locator('.docs-toggle').click();
   await app.getByRole('button', { name: 'Published', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#app-frame').contentWindow.leavingEventDelivered === true);
   assert.deepEqual(await app.locator('#app').evaluate(() => globalThis.navigations), ['published']);
@@ -94,7 +95,7 @@ test('unchanged snapshot polls keep the rendered repository and manual refresh f
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
   const empty = page.getByText('No commits in this range.');
-  await empty.waitFor();
+  await empty.waitFor({ state: 'attached' });
   await empty.evaluate(node => { node.dataset.retained = 'true'; document.querySelector('#connection').textContent = 'Waiting for poll'; });
   const unchanged = await page.waitForResponse(response => response.request().method() === 'POST' && response.url() === `${transport.url}/action` && response.request().postDataJSON().knownVersion === fullSnapshot.version, { timeout: 5000 });
   assert.deepEqual(await unchanged.json(), { result: { unchanged: true } });
@@ -102,7 +103,7 @@ test('unchanged snapshot polls keep the rendered repository and manual refresh f
   assert.equal(await empty.getAttribute('data-retained'), 'true');
   await page.getByRole('button', { name: 'Refresh' }).click();
   await assertEventually(() => assert.ok(requests.some(({ force, knownVersion }) => force && knownVersion === undefined)));
-  await empty.waitFor();
+  await empty.waitFor({ state: 'attached' });
 });
 
 test('cross-page navigation pauses pending refresh and resumes after failure', { timeout: 30000 }, async t => {
@@ -119,9 +120,10 @@ test('cross-page navigation pauses pending refresh and resumes after failure', {
   t.after(async () => { releaseStatus(); releaseNavigation(); await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
-  await page.getByText('No commits in this range.').waitFor();
+  await page.locator('.review-range-text').waitFor();
   await page.getByRole('button', { name: 'Refresh' }).click();
   await assertEventually(() => assert.equal(statusCalls, 2));
+  await page.locator('.docs-toggle').click();
   await page.getByRole('button', { name: 'Published', exact: true }).click();
   await assertEventually(() => assert.equal(navigations, 1));
   releaseStatus();
@@ -148,7 +150,7 @@ test('remote selection or publication does not switch views and shows auto-dismi
   const markdown = (await build({ entryPoints: ['web/hub-markdown.mjs'], bundle: true, write: false, format: 'iife', platform: 'browser' })).outputFiles[0].text;
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script>${markdown.replaceAll('</script', '<\\/script')}</script><script type="module">${script}</script>`);
-  await page.getByText('No commits in this range.').waitFor();
+  await page.locator('.review-range-text').waitFor();
   selected = 'tasks'; revision++;
   await page.getByRole('button', { name: 'Refresh' }).click();
   const toast = page.locator('#hub-toast');
@@ -159,6 +161,7 @@ test('remote selection or publication does not switch views and shows auto-dismi
   documents = [{ id: 'note', title: 'Note', source: 'note.md', version: 'one', viewedVersion: null }];
   await page.getByRole('button', { name: 'Refresh' }).click();
   await toast.getByText('New: Note').waitFor();
+  await page.locator('.docs-toggle').click();
   assert.equal(await page.getByRole('button', { name: 'Note', exact: true }).getAttribute('data-unseen'), 'true');
   await toast.waitFor({ state: 'hidden', timeout: 8000 });
   documents = [{ ...documents[0], version: 'two' }];
@@ -305,6 +308,7 @@ test('unchanged snapshots preserve the focused editor and external changes rende
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   const editor = page.getByRole('textbox', { name: 'Description cccccccccccc' });
   await editor.waitFor();
@@ -330,6 +334,7 @@ for (const activation of ['click', 'keyboard']) test(`activating an upper commit
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description dddddddddddd' }).click();
   const lower = page.getByRole('textbox', { name: 'Description dddddddddddd' });
   await lower.fill('Lower draft');
@@ -365,6 +370,7 @@ test('commit descriptions render safely and retain draft targets across rewrites
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   await page.setContent(`<style>${themeCss}${css}</style><div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  await page.locator('#btn-commits-toggle').click();
   const display = page.locator('.rail-subj');
   const edit = page.getByRole('button', { name: 'Edit Description cccccccccccc' });
   await edit.waitFor();
@@ -406,6 +412,7 @@ test('successful description save survives an old snapshot and renders literal t
   t.after(async () => { releaseSnapshot(); await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   await page.getByRole('textbox', { name: 'Description cccccccccccc' }).fill('<b>literal</b>\nsecond');
   await page.getByRole('button', { name: 'Refresh' }).click();
@@ -440,6 +447,7 @@ test('consecutive saves retain the latest target across an intermediate snapshot
   t.after(async () => { releaseSecond?.(); await browser.close(); await transport.close(); });
   const page = await browser.newPage();
   await page.setContent(`<div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  await page.locator('#btn-commits-toggle').click();
   const edit = page.getByRole('button', { name: 'Edit Description cccccccccccc' });
   const display = page.locator('.rail-subj');
   const editor = page.getByRole('textbox', { name: 'Description cccccccccccc' });
@@ -480,6 +488,7 @@ test('long descriptions preview in the rail and immutable commits do not offer e
   const css = await readFile(new URL('../web/hub.css', import.meta.url), 'utf8');
   const page = await browser.newPage();
   await page.setContent(`<style>${css}</style><div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).waitFor();
   await page.locator('.rail-row').first().locator('.body-peek-btn').click();
   const description = page.locator('.rail-body-preview').first();
@@ -502,6 +511,7 @@ test('description lines scroll horizontally without wrapping or changing text', 
   const css = await readFile(new URL('../web/hub.css', import.meta.url), 'utf8');
   const page = await browser.newPage({ viewport: { width: 2200, height: 900 } });
   await page.setContent(`<style>${css}</style><div id="app"></div><script>globalThis.hubConfig=${JSON.stringify({ url: transport.url, capability: transport.capability, workspace: 'test' })}</script><script type="module">${script}</script>`);
+  await page.locator('#btn-commits-toggle').click();
   const display = page.locator('.rail-subj');
   await display.waitFor();
   assert.equal(await display.textContent(), 'W'.repeat(300));
@@ -509,6 +519,7 @@ test('description lines scroll horizontally without wrapping or changing text', 
   assert.equal(await display.evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
   await page.locator('.body-peek-btn').click();
   assert.equal(await page.locator('.rail-body-preview').textContent(), 'Second line');
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   const editor = page.getByRole('textbox', { name: 'Description cccccccccccc' });
   assert.equal(await editor.inputValue(), text);
@@ -597,7 +608,7 @@ test('repository snapshots are requested only by repository views', { timeout: 3
   // The initial document selection never asks for the working-copy snapshot.
   assert.equal(snapshots, 0);
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 2000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 2000 });
   assert.ok(snapshots >= 1);
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('heading', { name: 'Tasks' }).waitFor();
@@ -625,7 +636,7 @@ test('entering a repository view retries a failed snapshot', { timeout: 30000 },
   await page.getByRole('heading', { name: 'Tasks' }).waitFor();
   const before = snapshots;
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 2000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 2000 });
   assert.ok(snapshots > before);
 });
 
@@ -638,7 +649,7 @@ test('a hidden tab stops polling and catches up when visible', { timeout: 30000 
   const browser = await launch();
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await pollingPage(browser, transport);
-  await page.getByText('No commits in this range.').waitFor();
+  await page.locator('.review-range-text').waitFor();
   await assertEventually(() => assert.ok(statusCalls >= 2));
   await setTabHidden(page, true);
   const hidden = statusCalls;
@@ -665,11 +676,11 @@ test('entering a repository view requests a snapshot while a refresh is busy', {
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('heading', { name: 'Tasks' }).waitFor();
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await page.locator('#navigation [aria-current="page"]', { hasText: 'Diff' }).waitFor();
+  await page.locator('.hub-strip [aria-current="page"]', { hasText: 'Diff' }).waitFor();
   await page.getByText('Loading repository snapshot…').waitFor();
   assert.equal(snapshots, 1);
   releaseSnapshot();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   // The busy-entry request is retried straight after the in-flight refresh.
   await assertEventually(() => assert.ok(snapshots >= 2), 1500);
 });
@@ -710,6 +721,7 @@ test('description drafts and save targets survive a gated view switch', { timeou
   const browser = await launch();
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await pollingPage(browser, transport);
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   await page.getByRole('textbox', { name: 'Description cccccccccccc' }).fill('Saved text\n');
   await page.getByRole('button', { name: 'Save description' }).click();
@@ -717,8 +729,9 @@ test('description drafts and save targets survive a gated view switch', { timeou
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('heading', { name: 'Tasks' }).waitFor();
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await page.locator('#navigation [aria-current="page"]', { hasText: 'Diff' }).waitFor();
+  await page.locator('.hub-strip [aria-current="page"]', { hasText: 'Diff' }).waitFor();
   await assertEventually(async () => assert.equal(await page.locator('.rail-subj').textContent(), 'Saved text'));
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   await page.getByRole('textbox', { name: 'Description cccccccccccc' }).fill('Second\n');
   await page.getByRole('button', { name: 'Save description' }).click();
@@ -757,7 +770,7 @@ test('a snapshot failure on entry replaces the loading notice and recovers', { t
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('heading', { name: 'Tasks' }).waitFor();
   await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   assert.ok(snapshots >= 3);
 });
 
@@ -788,8 +801,9 @@ test('a parked document poll leaves the snapshot loading state to its request', 
   const refreshing = page.getByText('Refreshing repository snapshot…');
   const unavailable = page.getByText('Repository snapshot unavailable. Refresh after checking the workspace and jj configuration.');
   const selectView = async name => {
+    if (name === 'Detail' && await page.locator('.hub-strip').isVisible() && !await page.locator('#hub-docs-panel').isVisible()) await page.locator('.docs-toggle').click();
     await page.getByRole('button', { name, exact: true }).click();
-    if (name === 'Diff') await page.locator('#navigation [aria-current="page"]', { hasText: 'Diff' }).waitFor();
+    if (name === 'Diff') await page.locator('.hub-strip [aria-current="page"]', { hasText: 'Diff' }).waitFor();
     else await page.getByRole('heading', { name }).waitFor();
   };
   // A document view's poll parks in its own document read, so the refresh that owns
@@ -816,7 +830,7 @@ test('a parked document poll leaves the snapshot loading state to its request', 
   failing = false;
   await selectView('Detail');
   await selectView('Diff');
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   // A stale snapshot stays on screen marked as refreshing; the parked document poll
   // must not drop that marker before the request it queued settles.
   await selectView('Detail');
@@ -858,6 +872,7 @@ test('a snapshot that settles during a leaving pause renders when the navigation
   await page.getByRole('button', { name: 'Refresh' }).click();
   await assertEventually(() => assert.equal(snapshots, 2));
   // Leaving for the published page pauses polling while that request is still in flight.
+  await page.locator('.docs-toggle').click();
   await page.getByRole('button', { name: 'Published', exact: true }).click();
   await assertEventually(() => assert.equal(navigations, 1));
   releaseSnapshot();
@@ -887,7 +902,7 @@ test('a queued visibility catch-up polls without forcing a snapshot', { timeout:
   await setTabHidden(page, true);
   await setTabHidden(page, false);
   releaseSnapshot();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   await assertEventually(() => assert.equal(forces.length, 2));
   // Catching up after a hidden tab is a plain poll: no uncached snapshot.
   assert.deepEqual(forces, [false, false]);
@@ -907,7 +922,7 @@ test('a manual refresh requested while busy or hidden stays forced', { timeout: 
   await page.getByText('Loading repository snapshot…').waitFor({ timeout: 3000 });
   await page.getByRole('button', { name: 'Refresh' }).click();
   releaseSnapshot();
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   await assertEventually(() => assert.equal(forces.length, 2));
   // The forced request queued behind the running refresh keeps its force.
   assert.deepEqual(forces, [false, true]);
@@ -937,7 +952,7 @@ test('a repository view entered in a hidden tab asks for its snapshot when shown
   // A hidden tab runs no jj work, but the entry is still owed its snapshot.
   assert.equal(snapshots, 0);
   await setTabHidden(page, false);
-  await page.getByText('No commits in this range.').waitFor({ timeout: 1500 });
+  await page.locator('.review-range-text').waitFor({ timeout: 1500 });
   assert.equal(snapshots, 1);
 });
 
@@ -992,7 +1007,7 @@ test('a page opened in a hidden tab warms once and waits for visibility', { time
   const page = await pollingPage(browser, transport, { hidden: true });
   // The first refresh runs even in a background tab, so the page has content when
   // it is shown, and later polls wait for visibility.
-  await page.getByText('No commits in this range.').waitFor({ timeout: 3000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 3000 });
   assert.equal(statusCalls, 1);
   await page.waitForTimeout(2300);
   assert.equal(statusCalls, 1);
@@ -1048,6 +1063,7 @@ test('a save keeps its forced snapshot across a parked poll and a failed snapsho
   // so the forced intent has to survive the preflight it is waiting in.
   hold = true;
   await assertEventually(() => assert.equal(parked.length, 1));
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   await editor.fill('B');
   await save.click();
@@ -1058,6 +1074,7 @@ test('a save keeps its forced snapshot across a parked poll and a failed snapsho
   await assertEventually(() => assert.deepEqual(forces, [false, true, false]), 6000);
   await assertEventually(async () => assert.equal(await display.textContent(), 'B'), 6000);
   // A draft typed after the save neither loses its text nor forgets the saved target.
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   await editor.fill('C');
   await page.getByRole('button', { name: 'Refresh' }).click();
@@ -1089,7 +1106,7 @@ test('a repository entry whose status preflight fails says so and retries', { ti
   assert.equal(await page.locator('#connection').textContent(), 'Hub actions are unreachable.');
   // The owed request is kept, so a later poll asks for the snapshot on its own.
   failing = false;
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   assert.ok(snapshots >= 1);
 });
 
@@ -1103,7 +1120,7 @@ test('a tab hidden during the preflight leaves the snapshot to the visibility ca
   const browser = await launch();
   t.after(async () => { for (const release of parked.splice(0)) release(); await browser.close(); await transport.close(); });
   const page = await pollingPage(browser, transport);
-  await page.getByText('No commits in this range.').waitFor();
+  await page.locator('.review-range-text').waitFor();
   assert.equal(snapshots, 1);
   hold = true;
   await assertEventually(() => assert.equal(parked.length, 1));
@@ -1140,7 +1157,7 @@ test('a hidden tab whose warm attempt failed waits for visibility instead of ask
   // Showing the tab catches up at once, without waiting for a poll.
   failing = false;
   await setTabHidden(page, false);
-  await page.getByText('No commits in this range.').waitFor({ timeout: 1000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 1000 });
   assert.equal(await page.locator('#connection').textContent(), 'Connected');
   assert.equal(snapshots, 1);
 });
@@ -1157,6 +1174,7 @@ test('a failed preflight keeps the focused description draft and its caret', { t
   t.after(async () => { await browser.close(); await transport.close(); });
   const page = await pollingPage(browser, transport);
   const editor = page.getByRole('textbox', { name: 'Description cccccccccccc' });
+  if (await page.locator('#btn-commits-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#btn-commits-toggle').click();
   await page.getByRole('button', { name: 'Edit Description cccccccccccc' }).click();
   await editor.fill('Draft text');
   await editor.evaluate(node => node.setSelectionRange(4, 4));

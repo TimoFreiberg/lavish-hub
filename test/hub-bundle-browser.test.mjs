@@ -59,7 +59,7 @@ test('a bundle that never answers is aborted and the same URL retries', { timeou
   const transport = await actionTransport();
   t.after(() => transport.close());
   const page = await openPage(t, transport, { markdown: `${asset.origin}/markdown.js` });
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByText('Could not load markdown renderer').waitFor({ timeout: 5000 });
   assert.equal(requests, 1);
@@ -87,7 +87,7 @@ test('a stalled bundle body is aborted before it can execute', { timeout: 30000 
   const transport = await actionTransport();
   t.after(() => transport.close());
   const page = await openPage(t, transport, { markdown: `${asset.origin}/markdown.js` });
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByText('Could not load markdown renderer').waitFor({ timeout: 5000 });
   assert.equal(closed, 1, 'the stalled body is cancelled rather than left reading');
@@ -142,7 +142,7 @@ test('a bundle that never defines the renderer is removed and can be retried', {
   const transport = await actionTransport();
   t.after(() => transport.close());
   const page = await openPage(t, transport, { markdown: `${asset.origin}/markdown.js` });
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByText('Invalid markdown renderer').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('head script[src^="blob:"]').count(), 0, 'a renderer that defines nothing leaves no element behind');
@@ -162,7 +162,7 @@ test('a bundle served with a non-script type is refused', { timeout: 30000 }, as
   const transport = await actionTransport();
   t.after(() => transport.close());
   const page = await openPage(t, transport, { markdown: `${asset.origin}/markdown.js` });
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByText('Could not load markdown renderer').waitFor({ timeout: 5000 });
   assert.equal(await page.evaluate(() => typeof globalThis.hubMarkdownRenderer), 'undefined');
@@ -174,7 +174,7 @@ test('a bundle address that is neither fetchable nor offline is refused', { time
   const transport = await actionTransport();
   t.after(() => transport.close());
   const page = await openPage(t, transport, { markdown: 'ftp://assets.invalid/markdown.js' });
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByText('Could not load markdown renderer').waitFor({ timeout: 5000 });
   assert.equal(await page.evaluate(() => typeof globalThis.hubMarkdownRenderer), 'undefined');
@@ -195,7 +195,7 @@ test('an exported page loads its inlined renderer without fetching it', { timeou
   const requested = [];
   page.on('request', request => { if (!request.url().startsWith('data:')) requested.push(request.url()); });
   await page.setContent(exported.html);
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Tasks Markdown' }).waitFor({ timeout: 5000 });
   assert.equal(await page.evaluate(() => typeof globalThis.hubMarkdownRenderer), 'function');
@@ -218,7 +218,7 @@ test('a renderer request and its document read start independently', { timeout: 
   });
   t.after(() => transport.close());
   const page = await openPage(t, transport, { markdown: `${asset.origin}/markdown.js` });
-  await page.getByText('No commits in this range.').waitFor({ timeout: 5000 });
+  await page.locator('.review-range-text').waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tasks', exact: true }).click();
   for (let i = 0; i < 100 && !(bundleStarted && reads); i++) await page.waitForTimeout(50);
   assert.equal(bundleStarted, 1);

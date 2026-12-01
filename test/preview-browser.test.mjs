@@ -96,6 +96,7 @@ test('hub previews work without external requests or changing fixtures', async (
     await page.getByRole('button', { name: 'Edit Tasks Markdown' }).click();
     await page.getByRole('textbox', { name: 'Tasks Markdown' }).fill('Preview edit');
     await page.goto(`${base}hub-conflict/page/index.html`);
+    await page.locator('#btn-commits-toggle').click();
     await page.getByRole('button', { name: /Edit Description/ }).click();
     await page.getByRole('textbox', { name: /Description/ }).fill('Preview edit');
     await page.getByRole('button', { name: 'Save description' }).click();
