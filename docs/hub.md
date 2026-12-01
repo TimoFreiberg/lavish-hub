@@ -147,18 +147,30 @@ there. Entering another view turns annotations on. Refreshing the current view
 does not change your choice. A browser reload prompts before discarding
 unsaved hub drafts, so you can cancel it to keep editing.
 
-Diff shows the commit stack beside its combined diff. Click a commit to view its
-changes (clicking that commit again or **All** restores the full stack), or
-Shift-click another commit to select a contiguous range. Commits with a body have
-a toggle in the rail to preview the rest of the description. Files start
-collapsed. Click a file header or **Expand all** to open them, and files you
-expand stay open across range changes while present. Click the pencil beside a
-mutable, non-divergent commit to edit its description above the diff. Opening the
-editor narrows the diff to that commit and restores your previous range when
-closed, unless you select another range while editing. Cancel or Escape discards
-the edit, and a failed save keeps the draft and shows the error. Both the hub
-sidebar (on the hub and on published HTML pages) and the commit rail can be
-collapsed or resized.
+On Diff, the hub sidebar switches to a compact top strip (**Diff**, **Tasks**, and
+**Docs** when documents are published) above **Commits** and **Files**. Hover over
+**Docs** to preview published documents, or click it to pin the list. Drag the
+sidebar edge to resize it (double-click to reset), or toggle it with its collapse
+button or `Cmd+\` / `Ctrl+\` on both the hub and published HTML pages. When
+collapsed, clickable dots indicate unread documents and, on Diff, a narrowed commit
+selection.
+
+Open **Commits** to view one commit's changes (click it again or **All** for the
+full stack), or Shift-click another commit to select a contiguous range. Commits
+with a body have a toggle to preview the rest of the description. Click the pencil
+beside a mutable, non-divergent commit to edit its description above the diff.
+Opening the editor narrows the diff to that commit and restores your previous range
+when closed, unless you select another range while editing. Cancel or Escape
+discards the edit, and a failed save keeps the draft and shows the error.
+
+When **Commits** and **Files** are both open, drag the divider between them to
+adjust their heights. Use **Files** to filter changed paths (`/` focuses the filter,
+and **Unviewed** hides viewed files) and track viewed progress alongside the bar
+above the diff. Files start collapsed. Click a file in the tree, click its header,
+press `c`, or click **Expand all** to open it, and expanded files stay open across
+range changes while present. Marking a file viewed collapses it (`v` also advances
+to the next unviewed file), and unmarking it restores its previous state unless you
+expanded or collapsed it yourself.
 
 Tasks display rendered Markdown with interactive checkboxes. Toggling a checkbox
 saves it immediately; while saving, the other checkboxes are disabled. If saving
@@ -194,7 +206,7 @@ optionally adding `&line=42` or `&line=10-20` and `&side=old` or `&side=new`
 collapsed target file and, when a requested line falls outside the patch hunks,
 loads the full file to reveal unchanged context when available. To jump to a
 commit in Diff, use `?view=diff&change=<changeId>` with a full change ID or
-unique prefix (expanding the commit rail if collapsed). The same links work with
+unique prefix (opening the sidebar and **Commits** if collapsed). The same links work with
 `hub.html?view=...` and as query parameters on the direct Lavish session URL.
 Missing, invalid, or ambiguous targets show a notice, and target parameters are
 consumed once so refreshing or polling does not jump again.
