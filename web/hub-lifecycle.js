@@ -1,4 +1,20 @@
-globalThis.lavishHubLifecycle = {
+globalThis.lavishHubLifecycle = (() => {
+  function attachPointerDrag(handleEl, { canStart, onMove, onEnd }) {
+    let pointerId = null;
+    handleEl.addEventListener('pointerdown', event => {
+      if ((canStart && !canStart()) || pointerId !== null || event.button !== 0) return;
+      pointerId = event.pointerId; handleEl.setPointerCapture(pointerId); handleEl.classList.add('dragging'); event.preventDefault();
+    });
+    handleEl.addEventListener('pointermove', event => { if (event.pointerId === pointerId) onMove(event); });
+    const finish = event => {
+      if (event.pointerId !== pointerId) return;
+      pointerId = null; handleEl.classList.remove('dragging'); onEnd();
+    };
+    handleEl.addEventListener('pointerup', finish);
+    handleEl.addEventListener('pointercancel', finish);
+    handleEl.addEventListener('lostpointercapture', finish);
+  }
+  return {
   createSafeStorage() {
     const fallback = new Map(), failed = new Set();
     return {
@@ -26,21 +42,45 @@ globalThis.lavishHubLifecycle = {
     };
     const setCollapsed = value => { collapsed = Boolean(value); notify(); persist(); };
     function attachResizer(handleEl, measureWidth) {
-      let pointerId = null;
-      handleEl.addEventListener('pointerdown', event => {
-        if (collapsed || pointerId !== null || event.button !== 0) return;
-        pointerId = event.pointerId; handleEl.setPointerCapture(pointerId); handleEl.classList.add('dragging'); event.preventDefault();
-      });
-      handleEl.addEventListener('pointermove', event => { if (event.pointerId === pointerId) setWidth(measureWidth(event), false); });
-      const finish = event => {
-        if (event.pointerId !== pointerId) return;
-        pointerId = null; handleEl.classList.remove('dragging'); persist();
-      };
-      handleEl.addEventListener('pointerup', finish);
-      handleEl.addEventListener('pointercancel', finish);
-      handleEl.addEventListener('lostpointercapture', finish);
+      attachPointerDrag(handleEl, { canStart: () => !collapsed, onMove: event => setWidth(measureWidth(event), false), onEnd: persist });
+      handleEl.addEventListener('dblclick', () => { if (!collapsed) setWidth(defaultWidth, true); });
     }
     return { getState, setCollapsed, setWidth, attachResizer };
+  },
+  attachSplitDivider({ storage, key, defaultSize, minSize, getMaxSize, onChange }) {
+    const maxSize = () => Math.max(minSize, getMaxSize?.() ?? Infinity);
+    const clamp = value => Math.max(minSize, Math.min(maxSize(), value));
+    const saved = storage.getItem(key);
+    let preferredSize = saved !== null && saved.trim() !== '' && Number.isFinite(Number(saved)) ? Number(saved) : defaultSize;
+    let size = clamp(preferredSize);
+    const handles = new Set();
+    const update = () => {
+      const max = maxSize();
+      for (const handle of handles) {
+        handle.setAttribute('aria-valuemin', String(minSize));
+        if (Number.isFinite(max)) handle.setAttribute('aria-valuemax', String(max));
+        else handle.removeAttribute('aria-valuemax');
+        handle.setAttribute('aria-valuenow', String(size));
+      }
+      onChange?.(size);
+    };
+    const sync = () => { size = clamp(preferredSize); update(); };
+    const setSize = (value, save = true) => {
+      if (!Number.isFinite(Number(value))) return;
+      preferredSize = clamp(Number(value)); size = preferredSize; update(); if (save) storage.setItem(key, preferredSize);
+    };
+    const reset = () => setSize(defaultSize);
+    function attachHandle(handleEl, measureSize) {
+      handles.add(handleEl); sync();
+      attachPointerDrag(handleEl, { onMove: event => setSize(measureSize(event), false), onEnd: () => storage.setItem(key, preferredSize) });
+      handleEl.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault(); setSize(size + (event.key === 'ArrowUp' ? -24 : 24));
+      });
+      handleEl.addEventListener('dblclick', reset);
+    }
+    onChange?.(size);
+    return { getSize: () => size, setSize, reset, sync, attachHandle };
   },
   formatTabTitle(view, workspace) {
     const cut = (text, limit) => { let out = ''; for (const ch of text || '') { if (out.length + ch.length > limit) break; out += ch; } return out; };
@@ -124,4 +164,5 @@ globalThis.lavishHubLifecycle = {
       },
     };
   },
-};
+  };
+})();

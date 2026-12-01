@@ -33,6 +33,9 @@ test('resizable_sidebar_clamping_and_storage_fallback', () => {
   handlers.pointerup({ pointerId: 1 });
   assert.equal(storage.getItem('width'), '420'); assert.equal(classes.has('dragging'), false);
   assert.equal(attachResizablePane(options).getState().width, 420);
+  handlers.dblclick(); assert.equal(pane.getState().width, 200); assert.equal(storage.getItem('width'), '200');
+  pane.setWidth(300); pane.setCollapsed(true); handlers.dblclick();
+  assert.equal(pane.getState().width, 300);
   storage.setItem('width', '');
   assert.equal(attachResizablePane(options).getState().width, 200);
   Object.defineProperty(context, 'localStorage', { get() { throw new Error('opaque origin'); } });
@@ -41,6 +44,49 @@ test('resizable_sidebar_clamping_and_storage_fallback', () => {
   const restored = attachResizablePane({ ...options, storage: fallback });
   assert.equal(restored.getState().width, 180); assert.equal(restored.getState().collapsed, true);
   restored.setWidth(300); assert.equal(fallback.getItem('width'), '300');
+});
+
+test('split divider clamps, persists, and handles drag, keys, and reset', () => {
+  const context = {};
+  Object.defineProperty(context, 'localStorage', { get() { throw new Error('opaque origin'); } });
+  vm.runInNewContext(source, context);
+  const { createSafeStorage, attachSplitDivider } = context.lavishHubLifecycle;
+  const storage = createSafeStorage(), updates = [], handlers = {}, attrs = {}, classes = new Set();
+  storage.setItem('height', '900');
+  let max = 300;
+  const divider = attachSplitDivider({ storage, key: 'height', defaultSize: 220, minSize: 110, getMaxSize: () => max, onChange: value => updates.push(value) });
+  const handle = {
+    addEventListener: (name, fn) => { handlers[name] = fn; },
+    setPointerCapture: id => { handle.captured = id; },
+    setAttribute: (name, value) => { attrs[name] = value; },
+    removeAttribute: name => { delete attrs[name]; },
+    classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
+  };
+  divider.attachHandle(handle, event => event.clientY);
+  assert.equal(divider.getSize(), 300); assert.equal(attrs['aria-valuemax'], '300');
+  let prevented = false;
+  handlers.pointerdown({ button: 0, pointerId: 2, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true); assert.equal(handle.captured, 2); assert.equal(classes.has('dragging'), true);
+  handlers.pointermove({ pointerId: 2, clientY: 30 });
+  assert.equal(divider.getSize(), 110); assert.equal(storage.getItem('height'), '900');
+  handlers.pointercancel({ pointerId: 2 });
+  assert.equal(storage.getItem('height'), '110'); assert.equal(classes.has('dragging'), false);
+  handlers.keydown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(divider.getSize(), 134); assert.equal(storage.getItem('height'), '134');
+  handlers.keydown({ key: 'ArrowUp', preventDefault() {} }); assert.equal(divider.getSize(), 110);
+  max = 190; handlers.dblclick();
+  assert.equal(divider.getSize(), 190); assert.equal(attrs['aria-valuenow'], '190');
+  assert.equal(attrs['aria-valuemin'], '110'); assert.equal(attrs['aria-valuemax'], '190');
+  assert.equal(storage.getItem('height'), '190'); assert.equal(updates.at(-1), 190);
+  max = 400; divider.setSize(280);
+  assert.equal(divider.getSize(), 280); assert.equal(storage.getItem('height'), '280');
+  max = 180; divider.sync();
+  assert.equal(divider.getSize(), 180); assert.equal(attrs['aria-valuenow'], '180'); assert.equal(attrs['aria-valuemax'], '180');
+  assert.equal(updates.at(-1), 180); assert.equal(storage.getItem('height'), '280');
+  max = 400; divider.sync();
+  assert.equal(divider.getSize(), 280); assert.equal(attrs['aria-valuenow'], '280'); assert.equal(attrs['aria-valuemax'], '400');
+  assert.equal(storage.getItem('height'), '280');
+  assert.equal(attachSplitDivider({ storage, key: 'height', defaultSize: 220, minSize: 110 }).getSize(), 280);
 });
 
 function fixture(withNavigation = false) {
