@@ -43,11 +43,12 @@ function statusIcon(status) {
   return svgIcon([frame, { tag: 'circle', cx: 8, cy: 8, r: 1.8, fill: 'currentColor', stroke: 'none' }], 15, 'status-icon status-modified');
 }
 
-function buildFileTree(files, filterText) {
+function buildFileTree(files, filterText, { unviewedOnly, viewed }) {
   const query = filterText.trim().toLowerCase();
-  const root = { name: '', path: '', dirs: new Map(), files: [] };
+  const root = { name: '', path: '', dirs: new Map(), files: [], count: 0 };
   files.forEach((file, index) => {
-    if (query && !file.newPath.toLowerCase().includes(query)) return;
+    if ((query && !file.newPath.toLowerCase().includes(query)) || (unviewedOnly && viewed.has(file.viewedKey))) return;
+    root.count++;
     const parts = file.newPath.split('/');
     let node = root, prefix = '';
     for (let i = 0; i < parts.length - 1; i++) {
@@ -69,7 +70,8 @@ function buildFileTree(files, filterText) {
         label = `${label}/${only.name}`;
         current = only;
       }
-      const merged = compact({ name: label, path: current.path, dirs: current.dirs, files: current.files });
+      const allViewed = files.filter(file => file.newPath.startsWith(`${current.path}/`)).every(file => viewed.has(file.viewedKey));
+      const merged = compact({ name: label, path: current.path, dirs: current.dirs, files: current.files, allViewed });
       compactedDirs.set(merged.path, merged);
     }
     return { ...node, dirs: compactedDirs };
@@ -77,17 +79,23 @@ function buildFileTree(files, filterText) {
   return compact(root);
 }
 
-export function mountDiff(app, { embedded = false, hideSidebar = false, collapsedByDefault = false, loadDiffFiles } = {}) {
+export function mountDiff(app, { embedded = false, hideSidebar = false, sidebarSlot = null, onFilesChange = null, onFocusFilter = null, collapsedByDefault = false, loadDiffFiles } = {}) {
 const el = (tag, text, cls) => { const node = document.createElement(tag); if (text != null) node.textContent = text; if (cls) node.className = cls; return node; };
 const button = (text, action, cls) => { const node = el('button', text, cls); node.type = 'button'; node.addEventListener('click', action); return node; };
 const state = {
   data: null, files: [], counts: [], totals: { add: 0, del: 0 },
   hash: null, latest: null, pending: null,
   split: false, wrap: false, filter: '', collapsedDirs: new Set(),
-  viewed: new Set(), collapsed: new Set(), expanded: new Set(), current: 0, hunk: -1, draft: null, storageFailed: false,
+  viewed: new Set(), preViewedCollapsed: new Map(), manuallyToggled: new Set(), unviewedOnly: false, collapsed: new Set(), expanded: new Set(), current: 0, hunk: -1, draft: null, storageFailed: false,
 };
+const viewedByRangePath = new Map();
+const treeScrollByRange = new Map();
+let rangeScope = '';
 if (!embedded) window.addEventListener('beforeunload', event => { if (state.draft?.textarea.value) { event.preventDefault(); event.returnValue = ''; } });
-if (!window.lavishPreview) try { state.viewed = new Set(JSON.parse(localStorage.getItem('lavish-hub-viewed') || '[]')); } catch { state.storageFailed = true; }
+if (!window.lavishPreview) try {
+  state.viewed = new Set(JSON.parse(localStorage.getItem('lavish-hub-viewed') || '[]'));
+  state.preViewedCollapsed = new Map(Object.entries(JSON.parse(localStorage.getItem('lavish-hub-pre-viewed-collapsed') || '{}')));
+} catch { state.storageFailed = true; }
 const header = el('header', null, 'page-header'), toolbar = el('div', null, 'toolbar'), sidebar = el('nav', null, 'sidebar'), viewport = el('div', null, 'viewport'), notice = el('div', null, 'notice'), expansionNotice = el('div', null, 'notice'), targetNotice = el('div', null, 'notice');
 sidebar.setAttribute('aria-label', 'Changed files');
 expansionNotice.setAttribute('role', 'status');
@@ -100,7 +108,12 @@ function updateExpansionNotice() { expansionNotice.textContent = expansionFailur
 // Lavish sees the shadow host, not the clicked diff line. Let CodeView handle
 // this surface even when Lavish's annotation mode is active.
 viewport.setAttribute('data-lavish-action', '');
-const layout = el('div', null, 'layout'); if (!hideSidebar) layout.append(sidebar); layout.append(viewport); app.append(header, notice, expansionNotice, targetNotice, layout);
+const treeHost = sidebarSlot || (!hideSidebar ? sidebar : null);
+let pointerInTree = false;
+const pointerHost = treeHost?.closest('.hub-sidebar') || treeHost;
+pointerHost?.addEventListener('pointerenter', () => { pointerInTree = true; });
+pointerHost?.addEventListener('pointerleave', () => { pointerInTree = false; });
+const layout = el('div', null, 'layout'); if (!hideSidebar && !sidebarSlot) layout.append(sidebar); layout.append(viewport); app.append(header, notice, expansionNotice, targetNotice, layout);
 const gutterObservers = new WeakMap();
 let view, worker, workerUrl, fallingBack = false;
 let diffAnchors = [], slots = [], generation = null, placementFrame = 0, reportedPlacements = false;
@@ -185,7 +198,15 @@ new ResizeObserver(schedulePlacements).observe(viewport);
 // header must render at exactly this height or every later file drifts.
 const HEADER_HEIGHT = 44;
 const LINE_HEIGHT = 21;
-function persist() { if (window.lavishPreview) return; try { localStorage.setItem('lavish-hub-viewed', JSON.stringify([...state.viewed])); } catch { state.storageFailed = true; renderToolbar(); } }
+function persist() {
+  while (state.viewed.size > 500) state.viewed.delete(state.viewed.values().next().value);
+  while (state.preViewedCollapsed.size > 500) state.preViewedCollapsed.delete(state.preViewedCollapsed.keys().next().value);
+  if (window.lavishPreview) return;
+  try {
+    localStorage.setItem('lavish-hub-viewed', JSON.stringify([...state.viewed]));
+    localStorage.setItem('lavish-hub-pre-viewed-collapsed', JSON.stringify(Object.fromEntries(state.preViewedCollapsed)));
+  } catch { state.storageFailed = true; }
+}
 function makeWorker() {
   workerUrl = URL.createObjectURL(new Blob([LAVISH_HUB_WORKER_SOURCE], { type: 'text/javascript' }));
   const poolSize = Math.min(4, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
@@ -272,18 +293,20 @@ function options() { return {
   renderAnnotation: annotation => annotation.metadata.box,
 }; }
 function currentAt(top) { let low = 0, high = state.files.length; while (low < high) { const mid = (low + high) >>> 1, itemTop = view.getTopForItem(String(mid)); if (itemTop != null && itemTop <= top + 1) low = mid + 1; else high = mid; } return Math.max(0, low - 1); }
-function createView() { view = new CodeView(options(), worker); view.setup(viewport); view.subscribeToScroll(top => { schedulePlacements(); const current = currentAt(top); if (current !== state.current) { state.current = current; state.hunk = -1; markCurrent(); } }); }
+function createView() { view = new CodeView(options(), worker); view.setup(viewport); view.subscribeToScroll(top => { schedulePlacements(); const current = currentAt(top); if (current !== state.current) { state.current = current; state.hunk = -1; markCurrent({ scrollTree: !pointerInTree }); } }); }
 createView();
 // Scroll only the sidebar tree; scrollIntoView would also scroll Lavish's parent page.
-function markCurrent() {
-  if (hideSidebar) return;
-  const tree = sidebar.querySelector('.file-tree');
-  sidebar.querySelectorAll('.file-link').forEach(link => {
+function markCurrent({ scrollTree = true } = {}) {
+  if (!treeHost) return;
+  const tree = treeHost.querySelector('.file-tree');
+  treeHost.querySelectorAll('.file-link').forEach(link => {
     const idx = Number(link.dataset.index);
     if (idx !== state.current) { link.removeAttribute('aria-current'); return; }
     link.setAttribute('aria-current', 'true');
-    if (!tree) return;
-    const top = link.offsetTop - 32, bottom = link.offsetTop + link.offsetHeight + 8;
+    if (!tree || !scrollTree) return;
+    const row = link.closest('.file-row') || link;
+    const rect = row.getBoundingClientRect(), relTop = rect.top - tree.getBoundingClientRect().top + tree.scrollTop;
+    const top = relTop - 32, bottom = relTop + rect.height + 8;
     if (top < tree.scrollTop) tree.scrollTop = top; else if (bottom > tree.scrollTop + tree.clientHeight) tree.scrollTop = bottom - tree.clientHeight;
   });
 }
@@ -301,22 +324,43 @@ function summary(file) {
   if (file.status === 'renamed') parts.push(`from ${file.oldPath}`);
   return parts.join(' · ');
 }
-function toggleViewed(index) {
-  const file = state.files[index]; if (!file?.viewedKey) return;
-  state.viewed.has(file.viewedKey) ? state.viewed.delete(file.viewedKey) : state.viewed.add(file.viewedKey);
-  persist(); renderSidebar(); updateEmbeddedSummary();
-  state.version++;
-  if (view) view.updateItem(itemFor(file, index));
+function setCollapsed(path, collapsed) {
+  const paths = collapsedByDefault ? state.expanded : state.collapsed;
+  if (collapsed !== collapsedByDefault) paths.add(path); else paths.delete(path);
 }
 function isCollapsed(path) { return collapsedByDefault ? !state.expanded.has(path) : state.collapsed.has(path); }
+function isUpdated(file) { const prior = viewedByRangePath.get(rangeScope)?.get(file.newPath); return !state.viewed.has(file.viewedKey) && prior != null && prior !== file.viewedKey; }
+function toggleViewed(index) {
+  const file = state.files[index]; if (!file?.viewedKey) return false;
+  const marking = !state.viewed.has(file.viewedKey);
+  if (marking) {
+    state.preViewedCollapsed.delete(file.viewedKey);
+    state.preViewedCollapsed.set(file.viewedKey, isCollapsed(file.newPath));
+    setCollapsed(file.newPath, true); state.viewed.add(file.viewedKey);
+    if (!viewedByRangePath.has(rangeScope)) viewedByRangePath.set(rangeScope, new Map());
+    viewedByRangePath.get(rangeScope).set(file.newPath, file.viewedKey);
+  } else {
+    state.viewed.delete(file.viewedKey);
+    const previous = state.preViewedCollapsed.get(file.viewedKey);
+    state.preViewedCollapsed.delete(file.viewedKey);
+    if (previous !== undefined) setCollapsed(file.newPath, previous);
+    else if (!state.manuallyToggled.has(file.newPath)) setCollapsed(file.newPath, collapsedByDefault);
+    viewedByRangePath.get(rangeScope)?.delete(file.newPath);
+  }
+  persist(); renderSidebar(); updateEmbeddedSummary(); renderToolbar();
+  state.version++;
+  if (view) view.updateItem(itemFor(file, index));
+  return marking;
+}
 function toggleCollapsed(file, index) {
-  const paths = collapsedByDefault ? state.expanded : state.collapsed;
-  paths.has(file.newPath) ? paths.delete(file.newPath) : paths.add(file.newPath);
+  state.manuallyToggled.add(file.newPath); state.preViewedCollapsed.delete(file.viewedKey); persist();
+  setCollapsed(file.newPath, !isCollapsed(file.newPath));
   state.version++;
   if (view) view.updateItem(itemFor(file, index));
   renderToolbar();
 }
 function toggleCollapseAll() {
+  state.preViewedCollapsed.clear(); for (const file of state.files) state.manuallyToggled.add(file.newPath); persist();
   const allCollapsed = state.files.length > 0 && state.files.every(file => isCollapsed(file.newPath));
   if (collapsedByDefault) {
     if (allCollapsed) for (const file of state.files) state.expanded.add(file.newPath);
@@ -359,6 +403,7 @@ function fileHeader(index) {
     badge.title = description;
     main.append(badge);
   }
+  if (isUpdated(file)) main.append(el('span', 'Updated', 'file-badge status-updated'));
   if (file.parseError) main.append(button('Show raw patch', () => showRaw(file), 'raw-btn'));
 
   const meta = el('div', null, 'file-meta');
@@ -415,100 +460,95 @@ function itemFor(file, index) {
 }
 function setItems() { state.version = (state.version || 0) + 1; if (view) view.setItems(state.files.map(itemFor)); }
 function renderSidebar() {
-  if (hideSidebar) return;
-  const focused = sidebar.contains(document.activeElement) && document.activeElement.matches('.file-link, .dir-row')
-    ? { selector: document.activeElement.classList.contains('dir-row') ? '.dir-row' : '.file-link', path: document.activeElement.dataset.path } : null;
-  const prevTreeScroll = sidebar.querySelector('.file-tree')?.scrollTop || 0;
   const viewed = state.files.filter(file => state.viewed.has(file.viewedKey)).length;
-  let head = sidebar.querySelector('.sidebar-head');
-  if (!head) {
-    head = el('div', null, 'sidebar-head');
-    const titleRow = el('div', null, 'sidebar-title');
-    titleRow.append(el('h2'));
-    head.append(titleRow);
-
-    const filterWrap = el('div', null, 'filter-wrap');
-    const filterInput = el('input', null, 'file-filter');
-    filterInput.type = 'search';
-    filterInput.placeholder = 'Filter files…';
-    filterInput.value = state.filter;
-    filterInput.setAttribute('aria-label', 'Filter files');
-    filterInput.addEventListener('input', () => { state.filter = filterInput.value; renderSidebar(); });
-    filterWrap.append(searchIcon(), filterInput);
-    head.append(filterWrap);
-    sidebar.append(head);
-  }
-  head.querySelector('h2').textContent = `Files (${state.files.length})`;
-
-  const treeEl = el('div', null, 'file-tree');
-  treeEl.setAttribute('role', 'region');
-  treeEl.setAttribute('aria-label', 'File tree');
-  const tree = buildFileTree(state.files, state.filter);
   const filtering = state.filter.trim().length > 0;
-  let renderedCount = 0;
-
+  const tree = buildFileTree(state.files, state.filter, { unviewedOnly: state.unviewedOnly, viewed: state.viewed });
+  const renderedCount = tree.count;
+  onFilesChange?.({ total: state.files.length, filtered: renderedCount, filtering: filtering || state.unviewedOnly, viewed });
+  if (!treeHost) return;
+  const active = document.activeElement;
+  const prevTree = treeHost.querySelector('.file-tree');
+  if (prevTree && prevTree.dataset.rangeScope === rangeScope) treeScrollByRange.set(rangeScope, prevTree.scrollTop);
+  let focused = null;
+  if (prevTree && prevTree.contains(active)) {
+    if (active === prevTree) focused = { tree: true };
+    else if (active.matches('.file-link, .dir-row, .file-viewed-btn')) {
+      const selector = active.classList.contains('dir-row') ? '.dir-row' : active.classList.contains('file-link') ? '.file-link' : '.file-viewed-btn';
+      const siblings = selector === '.file-viewed-btn' ? [...prevTree.querySelectorAll('.file-viewed-btn')] : [];
+      focused = { selector, path: active.dataset.path, index: siblings.indexOf(active) };
+    }
+  }
+  let head = treeHost.querySelector(sidebarSlot ? '.files-filter-bar' : '.sidebar-head');
+  if (!head) {
+    head = el('div', null, sidebarSlot ? 'files-filter-bar' : 'sidebar-head');
+    if (!sidebarSlot) { const title = el('div', null, 'sidebar-title'); title.append(el('h2')); head.append(title); }
+    const filterWrap = el('div', null, 'filter-wrap');
+    const input = el('input', null, 'file-filter');
+    input.type = 'text'; input.placeholder = 'Filter files…'; input.value = state.filter;
+    input.setAttribute('aria-label', 'Filter files');
+    input.addEventListener('input', () => { state.filter = input.value; renderSidebar(); });
+    input.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); state.filter = ''; input.value = ''; renderSidebar(); input.blur(); } });
+    const clear = button('×', () => { state.filter = ''; input.value = ''; renderSidebar(); input.focus(); }, 'filter-clear-btn');
+    clear.setAttribute('aria-label', 'Clear filter');
+    const unviewed = button('Unviewed', () => { state.unviewedOnly = !state.unviewedOnly; renderSidebar(); }, 'filter-unviewed-btn');
+    unviewed.setAttribute('aria-label', 'Show unviewed files only'); unviewed.title = 'Show unviewed files only';
+    filterWrap.append(searchIcon(), input, clear, unviewed); head.append(filterWrap); treeHost.append(head);
+  }
+  if (!sidebarSlot) head.querySelector('h2').textContent = `Files (${state.files.length})`;
+  head.querySelector('.filter-clear-btn').hidden = !state.filter;
+  head.querySelector('.filter-unviewed-btn').setAttribute('aria-pressed', String(state.unviewedOnly));
+  const treeEl = el('div', null, 'file-tree');
+  treeEl.dataset.rangeScope = rangeScope;
+  treeEl.setAttribute('role', 'region'); treeEl.setAttribute('aria-label', 'Changed files tree'); treeEl.tabIndex = 0;
   function appendTree(node, depth) {
-    for (const [, dir] of node.dirs) {
+    for (const dir of [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))) {
       const collapsed = !filtering && state.collapsedDirs.has(dir.path);
-      const dirBtn = button('', () => {
-        state.collapsedDirs.has(dir.path) ? state.collapsedDirs.delete(dir.path) : state.collapsedDirs.add(dir.path);
-        renderSidebar();
-      }, `dir-row${collapsed ? '' : ' is-open'}`);
-      dirBtn.style.setProperty('--depth', String(depth));
-      dirBtn.setAttribute('aria-expanded', String(!collapsed));
-      dirBtn.title = dir.path;
-      dirBtn.dataset.path = dir.path;
-      const dirLabel = el('span', dir.name, 'dir-name');
-      dirBtn.append(chevronIcon('chevron'), folderIcon(), dirLabel);
-      treeEl.append(dirBtn);
+      const dirBtn = button('', () => { state.collapsedDirs.has(dir.path) ? state.collapsedDirs.delete(dir.path) : state.collapsedDirs.add(dir.path); renderSidebar(); }, `dir-row${collapsed ? '' : ' is-open'}${dir.allViewed ? ' is-viewed' : ''}`);
+      dirBtn.style.setProperty('--depth', String(depth)); dirBtn.setAttribute('aria-expanded', String(!collapsed)); dirBtn.title = dir.path; dirBtn.dataset.path = dir.path;
+      dirBtn.append(chevronIcon('chevron'), folderIcon(), el('span', dir.name, 'dir-name')); treeEl.append(dirBtn);
       if (!collapsed) appendTree(dir, depth + 1);
     }
-    for (const entry of node.files) {
-      const { file, index, name } = entry;
-      renderedCount++;
-      const c = state.counts[index] || count(file);
-      const item = button('', () => goFile(index), 'file-link');
-      item.style.setProperty('--depth', String(depth));
-      item.dataset.path = file.newPath;
-      item.dataset.index = String(index);
-      item.title = file.newPath;
+    for (const { file, index, name } of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) {
+      const isViewed = state.viewed.has(file.viewedKey), c = state.counts[index] || count(file);
+      const row = el('div', null, 'file-row');
+      const item = button('', () => goFile(index, { expand: true }), `file-link${isViewed ? ' is-viewed' : ''}`);
+      item.style.setProperty('--depth', String(depth)); item.dataset.path = file.newPath; item.dataset.index = String(index); item.title = file.newPath;
       const nameWrap = el('span', null, 'name');
-      if (state.viewed.has(file.viewedKey)) {
-        item.classList.add('is-viewed');
-        nameWrap.append(el('span', '✓ ', 'check'));
-      } else {
-        nameWrap.append(el('span', '', `status-dot status-${file.status}`));
-      }
-      nameWrap.append(el('span', name, 'base'));
+      nameWrap.append(el('span', '', `status-dot status-${file.status}`), el('span', name, 'base'));
+      if (isUpdated(file)) nameWrap.append(el('span', 'Updated', 'file-badge status-updated'));
       const counts = el('span', null, 'counts');
-      if (c.add > 0) counts.append(el('span', `+${c.add}`, 'add'));
-      if (c.del > 0) { if (counts.childNodes.length) counts.append(' '); counts.append(el('span', `−${c.del}`, 'del')); }
-      if (!counts.childNodes.length) counts.append(el('span', '+0', 'add'), ' ', el('span', '−0', 'del'));
+      if (c.add) counts.append(el('span', `+${c.add}`, 'add'));
+      if (c.del) { if (counts.childNodes.length) counts.append(' '); counts.append(el('span', `−${c.del}`, 'del')); }
       item.append(nameWrap, counts);
-      treeEl.append(item);
+      const viewedBtn = button(isViewed ? '✓' : '○', () => toggleViewed(index), 'file-viewed-btn');
+      viewedBtn.dataset.path = file.newPath; viewedBtn.setAttribute('aria-pressed', String(isViewed));
+      viewedBtn.setAttribute('aria-label', `Mark ${name} ${isViewed ? 'unviewed' : 'viewed'}`); viewedBtn.title = viewedBtn.getAttribute('aria-label');
+      row.append(item, viewedBtn); treeEl.append(row);
     }
   }
   appendTree(tree, 0);
-  if (filtering && renderedCount === 0) treeEl.append(el('div', 'No matching files', 'hint empty-filter'));
-
-  const stats = el('div', null, 'sidebar-stats');
-  const progressRow = el('div', null, 'stats-row');
-  progressRow.append(el('span', `${viewed} of ${state.files.length} viewed`, 'hint progress'));
-  const totalCounts = el('span', null, 'counts');
-  totalCounts.append(el('span', `+${state.totals.add}`, 'add'), ' ', el('span', `−${state.totals.del}`, 'del'));
-  progressRow.append(totalCounts);
-  const bar = el('div', null, 'progress-bar');
-  const fill = el('div', null, 'progress-fill');
-  fill.style.width = state.files.length ? `${Math.round((viewed / state.files.length) * 100)}%` : '0%';
-  bar.append(fill);
-  stats.append(progressRow, bar);
-
-  sidebar.querySelector('.file-tree')?.remove();
-  sidebar.querySelector('.sidebar-stats')?.remove();
-  sidebar.append(treeEl, stats);
-  treeEl.scrollTop = prevTreeScroll;
-  if (focused) treeEl.querySelector(`${focused.selector}[data-path="${CSS.escape(focused.path)}"]`)?.focus({ preventScroll: true });
-  markCurrent();
+  if (!renderedCount && (filtering || state.unviewedOnly)) treeEl.append(el('div', state.unviewedOnly && !filtering ? 'All files viewed' : 'No matching files', 'hint empty-filter'));
+  prevTree?.remove(); treeHost.querySelector('.sidebar-stats')?.remove(); treeHost.append(treeEl);
+  if (!sidebarSlot) {
+    const stats = el('div', null, 'sidebar-stats'), progress = el('div', null, 'stats-row');
+    progress.append(el('span', `${viewed} of ${state.files.length} viewed`, 'hint progress'));
+    const totals = el('span', null, 'counts'); totals.append(el('span', `+${state.totals.add}`, 'add'), ' ', el('span', `−${state.totals.del}`, 'del')); progress.append(totals);
+    const bar = el('div', null, 'progress-bar'), fill = el('div', null, 'progress-fill'); fill.style.width = state.files.length ? `${Math.round(viewed / state.files.length * 100)}%` : '0%'; bar.append(fill); stats.append(progress, bar); treeHost.append(stats);
+  }
+  treeEl.scrollTop = treeScrollByRange.get(rangeScope) ?? 0;
+  treeEl.addEventListener('scroll', () => { treeScrollByRange.set(rangeScope, treeEl.scrollTop); });
+  if (focused) {
+    if (focused.tree) treeEl.focus({ preventScroll: true });
+    else {
+      const exact = treeEl.querySelector(`${focused.selector}[data-path="${CSS.escape(focused.path)}"]`);
+      if (exact) exact.focus({ preventScroll: true });
+      else if (focused.selector === '.file-viewed-btn') {
+        const buttons = [...treeEl.querySelectorAll('.file-viewed-btn')];
+        (buttons[Math.min(focused.index, buttons.length - 1)] || treeEl).focus({ preventScroll: true });
+      }
+    }
+  }
+  markCurrent({ scrollTree: false });
 }
 function renderToolbar() {
   const segmented = el('div', null, 'segmented');
@@ -550,13 +590,17 @@ function toggleWrap() { state.wrap = !state.wrap; view.setOptions(options()); re
 const help = el('div', null, 'help'); help.hidden = true; app.append(help);
 help.append(el('strong', 'Keyboard shortcuts'));
 const keys = el('dl');
-for (const [key, text] of [['j / k', 'next / previous file'], ['n / p', 'next / previous hunk'], ['v', 'mark the current file viewed'], ['c', 'collapse or expand current file'], ['s', 'toggle split view'], ['w', 'toggle line wrapping'], ['?', 'show or hide this help'], ['Esc', 'close this help']]) keys.append(el('dt', key), el('dd', text));
+for (const [key, text] of [['j / k', 'next / previous file'], ['n / p', 'next / previous hunk'], ['v', 'mark the current file viewed'], ['c', 'collapse or expand current file'], ['s', 'toggle split view'], ['w', 'toggle line wrapping'], ['/', 'filter files'], ['⌘\\ / Ctrl+\\', 'toggle sidebar'], ['?', 'show or hide this help'], ['Esc', 'close this help']]) keys.append(el('dt', key), el('dd', text));
 help.append(keys, button('Close', () => { help.hidden = true; }));
-function goFile(index) {
+function goFile(index, { expand = false } = {}) {
   targetNotice.textContent = '';
   revealGeneration++;
   if (!state.files.length) return;
   state.current = Math.max(0, Math.min(index, state.files.length - 1));
+  if (expand) {
+    const file = state.files[state.current]; state.manuallyToggled.add(file.newPath); state.preViewedCollapsed.delete(file.viewedKey); persist();
+    if (isCollapsed(file.newPath)) { setCollapsed(file.newPath, false); state.version++; view.updateItem(itemFor(file, state.current)); renderToolbar(); }
+  }
   state.hunk = -1;
   markCurrent();
   view.scrollTo({ type: 'item', id: String(state.current), align: 'start', behavior: 'instant' });
@@ -581,7 +625,14 @@ document.addEventListener('keydown', event => {
     k: () => goFile(state.current - 1),
     n: () => goHunk(1),
     p: () => goHunk(-1),
-    v: () => toggleViewed(state.current),
+    v: () => {
+      if (!toggleViewed(state.current)) return;
+      const next = state.files.findIndex((file, index) => index > state.current && !state.viewed.has(file.viewedKey));
+      if (next < 0) return;
+      state.hunk = -1; targetNotice.textContent = ''; revealGeneration++; state.current = next; markCurrent();
+      view.scrollTo({ type: 'item', id: String(next), align: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    },
+    '/': () => { if (!treeHost) return; onFocusFilter?.(); const input = treeHost.querySelector('.file-filter'); input?.focus(); input?.select(); },
     c: () => { const f = state.files[state.current]; if (f) toggleCollapsed(f, state.current); },
     s: toggleSplit,
     w: toggleWrap,
@@ -672,7 +723,9 @@ function updateEmbeddedSummary() {
   const viewed = state.files.filter(file => state.viewed.has(file.viewedKey)).length;
   const counts = el('span', null, 'counts');
   counts.append(el('span', `+${state.totals.add}`, 'add'), ' ', el('span', `−${state.totals.del}`, 'del'));
-  titles.replaceChildren(el('span', `${state.files.length} file${state.files.length === 1 ? '' : 's'}`, 'summary-files'), counts, el('span', `${viewed}/${state.files.length} viewed`, 'hint'));
+  const total = state.files.length, complete = total > 0 && viewed === total;
+  titles.replaceChildren(el('span', `${total} file${total === 1 ? '' : 's'}`, 'summary-files'), counts, el('span', complete ? `All ${total} files viewed ✓` : `${viewed}/${total} viewed`, complete ? 'summary-complete' : 'hint'));
+  const fill = header.querySelector('.progress-fill'); if (fill) fill.style.width = total ? `${Math.round(viewed / total * 100)}%` : '0%';
 }
 function render(data) {
   revealGeneration++;
@@ -683,8 +736,14 @@ function render(data) {
   closeDraft();
   reportPlacements([]); state.digest = null; slots = [];
   const top = view.getScrollTop(), current = currentAt(top), previous = state.files[current]?.newPath, itemTop = view.getTopForItem(String(current)), offset = itemTop == null ? 0 : itemTop - top;
+  const currentTree = treeHost?.querySelector('.file-tree');
+  if (currentTree) treeScrollByRange.set(rangeScope, currentTree.scrollTop);
   state.data = data; state.version = (state.version || 0) + 1;
   state.files = modelPatch(data.patch);
+  rangeScope = data.rangeScope ?? data.range ?? '';
+  if (!collapsedByDefault) for (const file of state.files) {
+    if (!state.manuallyToggled.has(file.newPath) && state.viewed.has(file.viewedKey)) setCollapsed(file.newPath, true);
+  }
   // Key CodeView's highlight and hydration cache by diff content plus pinned
   // range so returning to a visited range reuses highlights without sharing
   // hydrated unchanged-line context across different ranges.
@@ -700,6 +759,7 @@ function render(data) {
     titles.append(el('h1', 'Diff review'), range, el('span', `Generated ${data.generated || 'unknown'}`, 'hint'));
   }
   heading.append(titles, toolbar); header.replaceChildren(heading);
+  if (embedded) { const bar = el('div', null, 'progress-bar'); bar.append(el('div', null, 'progress-fill')); header.append(bar); }
   const commits = Array.isArray(data.commits) ? data.commits : data.commits ? String(data.commits).split('\n') : [];
   if (commits.length && !embedded) { const details = el('details', null, 'commits'); details.open = state.commitsOpen ?? commits.length <= 3; details.addEventListener('toggle', () => { state.commitsOpen = details.open; }); details.append(el('summary', `${commits.length} commit${commits.length === 1 ? '' : 's'}`), el('pre', commits.join('\n'))); header.append(details); }
   renderToolbar(); renderSidebar(); updateEmbeddedSummary(); setItems();
@@ -728,8 +788,9 @@ async function revealTarget(target) {
   const entry = resolveFileEntry(state.files, target.file);
   if (!entry) { targetNotice.textContent = `File "${target.file}" is not in the current diff.`; return { ok: false, reason: 'missing-file' }; }
   const { file, index } = entry, id = String(index);
+  state.manuallyToggled.add(file.newPath); state.preViewedCollapsed.delete(file.viewedKey); persist();
   if (isCollapsed(file.newPath)) {
-    if (collapsedByDefault) state.expanded.add(file.newPath); else state.collapsed.delete(file.newPath);
+    setCollapsed(file.newPath, false);
     state.version++; view.updateItem(itemFor(file, index)); renderToolbar();
   }
   state.current = index; state.hunk = -1; markCurrent();
@@ -791,7 +852,7 @@ async function revealTarget(target) {
   }, 2500);
   return { ok: true };
 }
-return { revealTarget, hasUnsavedDraft() { return Boolean(state.draft?.textarea.value); }, hide() { reportPlacements([]); }, update(data) { if (state.data && state.data.patch === data.patch && state.data.range === data.range && state.data.rangeKey === data.rangeKey && state.data.root === data.root && state.data.revision === data.revision) { state.data.operationId = data.operationId; state.data.snapshotVersion = data.snapshotVersion; state.pending = null; updateNotice(); schedulePlacements(); return; } if (state.draft?.textarea.value) { state.pending = data; updateNotice(); } else applyEmbedded(data); } };
+return { revealTarget, hasUnsavedDraft() { return Boolean(state.draft?.textarea.value); }, hide() { reportPlacements([]); }, update(data) { if (state.data && state.data.patch === data.patch && state.data.range === data.range && state.data.rangeKey === data.rangeKey && state.data.rangeScope === data.rangeScope && state.data.root === data.root && state.data.revision === data.revision) { state.data.operationId = data.operationId; state.data.snapshotVersion = data.snapshotVersion; state.pending = null; updateNotice(); schedulePlacements(); return; } if (state.draft?.textarea.value) { state.pending = data; updateNotice(); } else applyEmbedded(data); } };
 }
 if (document.querySelector('#app') && !globalThis.hubConfig) mountDiff(document.querySelector('#app'));
 globalThis.mountLavishDiff = mountDiff;
