@@ -402,9 +402,10 @@ html { padding-left: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-
 #lavish-hub-sidebar { position: fixed; inset: 0 auto 0 0; width: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-box; z-index: 2147483647; overflow: auto; padding: 16px 10px; background: var(--ob-surface); color: var(--ob-fg); border-right: 1px solid var(--ob-border); font: 14px system-ui, sans-serif; }
 #lavish-hub-sidebar .sidebar-header { display: flex; justify-content: flex-end; }
 #lavish-hub-sidebar .sidebar-toggle { width: 26px; height: 26px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ob-fg); font: inherit; cursor: pointer; }
+#lavish-hub-sidebar .sidebar-toggle:hover { background: var(--ob-hover); }
 #lavish-hub-sidebar .sidebar-toggle:focus-visible { outline: 2px solid var(--ob-cyan); }
 #lavish-hub-sidebar .sidebar-resizer { position: fixed; top: 0; bottom: 0; left: calc(var(--lavish-hub-sidebar-width, 200px) - 5px); width: 5px; cursor: col-resize; touch-action: none; }
-#lavish-hub-sidebar .sidebar-resizer:hover, #lavish-hub-sidebar .sidebar-resizer.dragging { background: var(--ob-cyan); }
+#lavish-hub-sidebar .sidebar-resizer:hover, #lavish-hub-sidebar .sidebar-resizer.dragging { background: var(--ob-orange); }
 #lavish-hub-sidebar.is-collapsed { padding: 16px 5px; }
 #lavish-hub-sidebar.is-collapsed .hub-identity, #lavish-hub-sidebar.is-collapsed nav, #lavish-hub-sidebar.is-collapsed [role=status], #lavish-hub-sidebar.is-collapsed aside, #lavish-hub-sidebar.is-collapsed .sidebar-resizer { display: none; }
 @media (max-width: 650px) {
@@ -419,14 +420,17 @@ html { padding-left: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-
 #lavish-hub-sidebar nav, #lavish-hub-sidebar .nav-primary, #lavish-hub-sidebar .nav-older-list { display: flex; flex-direction: column; gap: 4px; }
 #lavish-hub-sidebar details.nav-older { margin: 0; padding: 0; border: 0; background: transparent; color: var(--ob-fg); font: inherit; }
 #lavish-hub-sidebar details.nav-older[hidden], #lavish-hub-sidebar details.nav-older:not([open]) .nav-older-list { display: none; }
-#lavish-hub-sidebar .nav-older summary { margin: 0; padding: 8px 10px; border: 0; background: transparent; color: var(--ob-muted); font: inherit; cursor: pointer; }
+#lavish-hub-sidebar .nav-older summary { margin: 0; padding: 8px 10px; border: 0; border-radius: var(--ob-radius-sm, 5px); background: transparent; color: var(--ob-muted); font: inherit; cursor: pointer; }
+#lavish-hub-sidebar .nav-older summary:hover { color: var(--ob-fg); background: var(--ob-hover); }
+#lavish-hub-sidebar .nav-older summary:focus-visible { outline: 2px solid var(--ob-cyan); outline-offset: -2px; color: var(--ob-fg); }
 #lavish-hub-sidebar .nav-collapse-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin: 0 4px 0 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ob-muted); font: inherit; cursor: pointer; }
 #lavish-hub-sidebar .nav-collapse-toggle:hover, #lavish-hub-sidebar .nav-collapse-toggle:focus-visible { color: var(--ob-fg); outline: 2px solid var(--ob-cyan); }
 #lavish-hub-sidebar .nav-collapse-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-#lavish-hub-sidebar .nav-row { display: flex; align-items: center; gap: 4px; border-radius: 5px; }
+#lavish-hub-sidebar .nav-row { display: flex; align-items: center; gap: 4px; border-radius: var(--ob-radius-sm, 5px); }
 #lavish-hub-sidebar .nav-row[data-current] { background: var(--ob-raised); }
-#lavish-hub-sidebar nav a { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 5px; color: var(--ob-fg); text-decoration: none; overflow-wrap: anywhere; }
-#lavish-hub-sidebar nav a:hover, #lavish-hub-sidebar nav a:focus-visible { background: var(--ob-raised); }
+#lavish-hub-sidebar nav a { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: var(--ob-radius-sm, 5px); color: var(--ob-fg); text-decoration: none; overflow-wrap: anywhere; }
+#lavish-hub-sidebar nav a:hover { background: var(--ob-hover); }
+#lavish-hub-sidebar nav a:focus-visible { outline: 2px solid var(--ob-cyan); outline-offset: -2px; }
 #lavish-hub-sidebar .nav-row[data-current] > a[aria-current] { color: var(--ob-orange); background: transparent; }
 #lavish-hub-sidebar .nav-label { min-width: 0; overflow-wrap: anywhere; }
 #lavish-hub-sidebar .nav-badge { font-size: 11px; font-weight: 600; line-height: 1.2; padding: 1px 6px; border-radius: 999px; flex: none; white-space: nowrap; }
@@ -439,11 +443,11 @@ html { padding-left: var(--lavish-hub-sidebar-width, 200px); box-sizing: border-
 #lavish-hub-sidebar [role=status] { margin: 12px 10px; color: var(--ob-muted); }
 #lavish-hub-sidebar [role=status][data-error] { color: var(--ob-red); }
 #lavish-hub-sidebar aside { margin: 16px 10px; overflow-wrap: anywhere; color: var(--ob-muted); }
-#lavish-hub-toast { position: fixed; right: 12px; bottom: 12px; z-index: 2147483647; display: flex; align-items: center; gap: 8px; max-width: min(28rem, calc(100vw - var(--lavish-hub-sidebar-width, 200px) - 24px)); padding: 10px; border: 1px solid var(--ob-border); border-radius: 6px; background: var(--ob-surface); color: var(--ob-fg); font: 14px system-ui, sans-serif; }
+#lavish-hub-toast { position: fixed; right: 12px; bottom: 12px; z-index: 2147483647; display: flex; align-items: center; gap: 8px; max-width: min(28rem, calc(100vw - var(--lavish-hub-sidebar-width, 200px) - 24px)); padding: 10px; border: 1px solid var(--ob-border); border-radius: var(--ob-radius-md, 8px); background: var(--ob-overlay); color: var(--ob-fg); font: 14px system-ui, sans-serif; box-shadow: 0 8px 24px #0008, inset 0 1px 0 #ffffff0d; }
 @media (max-width: 650px) { #lavish-hub-toast { max-width: min(28rem, calc(100vw - min(var(--lavish-hub-sidebar-width, 200px), 45vw) - 24px)); } }
 #lavish-hub-toast[hidden] { display: none; }
 #lavish-hub-toast span { min-width: 0; overflow-wrap: anywhere; }
-#lavish-hub-toast button { flex: none; border: 1px solid var(--ob-border); border-radius: 4px; padding: 4px 8px; background: var(--ob-accent, var(--ob-orange)); color: var(--ob-on-accent); font: inherit; cursor: pointer; }
+#lavish-hub-toast button { flex: none; border: 1px solid var(--ob-orange); border-radius: 4px; padding: 4px 8px; background: var(--ob-orange); color: var(--ob-on-accent); font: inherit; cursor: pointer; }
 </style><div id="lavish-hub-toast" data-lavish-action role="status" aria-live="polite" hidden></div><div id="lavish-hub-sidebar" data-lavish-action><div class="sidebar-header"><button type="button" class="sidebar-toggle" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">«</button></div><div class="sidebar-resizer" aria-hidden="true"></div><span id="lavish-hub-desc-new" hidden>New publication</span><div class="hub-identity"><div class="hub-session-title"${sessionTitle ? '' : ' hidden'}>${escapeHtml(sessionTitle || '')}</div><div class="hub-repo-name">${escapeHtml(identity.session || sessionTitle ? repoName : workspaceName)}</div></div><nav aria-label="Hub navigation">${items}</nav><div role="status" aria-live="polite"></div>${reviewedScope}</div><script>${confirmNavigation}</script><script>${hubLifecycle}</script><script>${siblingSidebarScript(navConfig)}</script>`;
 }
 

@@ -8,8 +8,8 @@ export const hubDashboard = `<!doctype html>
 :root {
   color-scheme: dark;
   --ob-bg: #262120; --ob-surface: #1e1a18; --ob-raised: #312b28; --ob-border: #463c36;
-  --ob-fg: #ebe1cd; --ob-muted: #a89a86; --ob-orange: #f3a762;
-  --ob-cyan: #a8c6c6; --ob-on-accent: #1e1a18;
+  --ob-fg: #ebe1cd; --ob-muted: #afa18d; --ob-orange: #f3a762;
+  --ob-cyan: #8ec9cc; --ob-on-accent: #1e1a18;
   --unread-accent: var(--ob-cyan);
   --unread-border: color-mix(in srgb, var(--ob-cyan) 38%, var(--ob-border));
   --unread-bg: color-mix(in srgb, var(--ob-cyan) 7%, var(--ob-surface));
