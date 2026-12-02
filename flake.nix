@@ -28,7 +28,7 @@
             version = pkgJson.version;
             src = ./.;
 
-            npmDepsHash = "sha256-r3KrvLTD+EQhEsU7ugy7ywKZOZMproS196oz5PedJJw=";
+            npmDepsHash = "sha256-oP+gJn2gchaLhVQpnF//TOFELU7lycRL/Ykg4P0fBF8=";
             npmFlags = [
               "--ignore-scripts"
               "--legacy-peer-deps"
