@@ -1007,10 +1007,11 @@ function updateSidebarIndicators() {
   const unread = documents.filter(doc => doc.viewedVersion !== doc.version).length;
   const badge = document.querySelector('#strip-unread-badge'), unreadDot = sidebar.querySelector('.is-unread'), filteredDot = sidebar.querySelector('.is-filtered.collapsed-dot');
   badge.hidden = !unread; badge.textContent = String(unread);
-  unreadDot.hidden = !unread; unreadDot.setAttribute('aria-label', `${unread} unread documents`); unreadDot.title = unreadDot.getAttribute('aria-label');
+  unreadDot.hidden = !unread; unreadDot.setAttribute('aria-label', `${unread} unread ${unread === 1 ? 'document' : 'documents'}`); unreadDot.title = unreadDot.getAttribute('aria-label');
   const indices = selected === 'diff' && range && snapshot ? selectedIndices() : null;
+  const filteredCount = indices ? indices[1] - indices[0] + 1 : 0;
   filteredDot.hidden = !indices;
-  filteredDot.setAttribute('aria-label', `${indices ? indices[1] - indices[0] + 1 : 0} filtered commits`); filteredDot.title = filteredDot.getAttribute('aria-label');
+  filteredDot.setAttribute('aria-label', `${filteredCount} filtered ${filteredCount === 1 ? 'commit' : 'commits'}`); filteredDot.title = filteredDot.getAttribute('aria-label');
 }
 function updateSidebar({ width, collapsed }) {
   document.querySelector('#app > .layout').style.setProperty('--hub-sidebar-width', `${collapsed ? 38 : width}px`);
